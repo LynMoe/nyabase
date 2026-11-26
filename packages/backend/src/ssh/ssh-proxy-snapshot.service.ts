@@ -120,6 +120,11 @@ export class SshProxySnapshotService {
         .filter((container) => container.instance_name
           && access.has(`${container.owner_id}\0${container.server_id}`))
         .map((container) => [container.id, container]));
+      // Deliberately independent of the server's agent status (as the HTTP proxy's
+      // snapshot): the proxy dials the container's routed IP directly, and a Backend
+      // restart marks every server unreachable until its agent dials back, so gating
+      // on it revoked every live SSH session on each deploy and agent reconnect.
+      // A truly dead host just refuses the connection.
       const safeRoutes = routes.filter((route) => {
         const container = visibleContainers.get(route.containerId);
         const server = container ? serverById.get(container.server_id) : undefined;
@@ -133,8 +138,7 @@ export class SshProxySnapshotService {
           && route.instanceName === container.instance_name
           && runtimeStatus === ContainerStatus.Running
           && route.serverId === container.server_id
-          && server?.status === ServerStatus.Online
-          && server.parent_interface
+          && server?.parent_interface
           && imageIds.has(container.image_id)
           && route.sshStatus === 'running'
           && route.routedIp

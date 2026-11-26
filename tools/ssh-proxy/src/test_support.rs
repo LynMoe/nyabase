@@ -62,13 +62,11 @@ pub(crate) fn fixture_proxy_snapshot(generation: u64) -> ProxySnapshot {
                 id: "server-a".to_string(),
                 slug: "cpu-a".to_string(),
                 name: "CPU A".to_string(),
-                status: "online".to_string(),
             },
             ProxyServer {
                 id: "server-b".to_string(),
                 slug: "cpu-b".to_string(),
                 name: "CPU B".to_string(),
-                status: "online".to_string(),
             },
         ],
         images: vec![

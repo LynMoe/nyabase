@@ -125,6 +125,9 @@ pub(crate) struct ProxyUser {
     pub(crate) public_keys: Vec<String>,
 }
 
+/// The Backend also sends the agent's presence as `status`; routes ignore it
+/// (the proxy dials the routed IP directly, and a Backend restart reports every
+/// server unreachable until its agent dials back), so it is not read.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
@@ -132,7 +135,6 @@ pub(crate) struct ProxyServer {
     pub(crate) id: String,
     pub(crate) slug: String,
     pub(crate) name: String,
-    pub(crate) status: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

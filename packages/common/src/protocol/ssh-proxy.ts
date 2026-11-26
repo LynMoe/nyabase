@@ -43,6 +43,11 @@ export const zSshProxyServerSnapshot = z.object({
   id: zId,
   slug: zAscii(64),
   name: z.string().min(1).max(128),
+  /**
+   * The agent's presence, informational only: routes do not depend on it.
+   * Proxies built before 2026-11-26 still refuse routes on a server that is
+   * not `online` and fail to parse a server without it, so keep sending it.
+   */
   status: z.nativeEnum(ServerStatus),
 }).strict();
 

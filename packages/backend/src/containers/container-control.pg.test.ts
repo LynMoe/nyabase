@@ -1476,6 +1476,15 @@ describePg('Container names and the SSH proxy snapshot', () => {
       expect(snapshot.images.map((image) => image.id)).toEqual([fixture.imageId]);
       expect(snapshots.lastSummary()).toMatchObject({ users: 1, routes: 1, error: null, generation: 1 });
       expect(snapshots.lastSummary()!.bytes).toBeGreaterThan(0);
+
+      // A Backend restart marks every server unreachable until its agent dials
+      // back: the route stays, so live SSH sessions survive the deploy.
+      await database.updateTable('infra.servers').set({ status: 'unreachable' })
+        .where('id', '=', fixture.serverId).execute();
+      const afterRestart = await snapshots.buildSnapshot();
+      expect(afterRestart.users.map((user) => user.id)).toEqual([fixture.userId]);
+      expect(afterRestart.routes.map((route) => route.containerId)).toEqual([routed.resourceId]);
+      expect(afterRestart.servers).toEqual([expect.objectContaining({ id: fixture.serverId, status: 'unreachable' })]);
     });
   });
 });

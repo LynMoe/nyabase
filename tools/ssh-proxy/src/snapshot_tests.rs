@@ -189,21 +189,34 @@ fn rejects_inactive_routes_with_stopped_ssh_or_missing_instance() {
 }
 
 #[test]
-fn rejects_offline_wrong_server_and_non_routable_route_addresses() {
-    let mut offline = fixture_proxy_snapshot(8);
-    offline
-        .servers
-        .iter_mut()
-        .find(|server| server.id == "server-a")
-        .unwrap()
-        .status = "unreachable".to_string();
-    assert_rejects(
-        RoutingSnapshot::from_snapshot(offline)
-            .unwrap()
-            .resolve_login("alice.solo"),
-        RejectReason::RouteNotFound,
+fn routes_ignore_the_server_agent_status() {
+    // A Backend restart reports every server unreachable until its agent dials
+    // back; live sessions and new logins must not depend on it.
+    let mut snapshot = fixture_proxy_snapshot(8);
+    for server in &mut snapshot.servers {
+        *server = serde_json::from_value(serde_json::json!({
+            "id": server.id,
+            "slug": server.slug,
+            "name": server.name,
+            "status": "unreachable",
+        }))
+        .unwrap();
+    }
+    let snapshot = RoutingSnapshot::from_snapshot(snapshot).unwrap();
+    let RouteResolution::Accepted(route) = snapshot.resolve_login("alice.solo") else {
+        panic!("expected accepted route");
+    };
+    assert_eq!(route.container.id, "container-c");
+    assert_eq!(
+        snapshot
+            .resolve_owned_route_for_user_ip("user-a", "10.0.0.4")
+            .map(|route| route.container_id),
+        Ok("container-c".to_string()),
     );
+}
 
+#[test]
+fn rejects_wrong_server_and_non_routable_route_addresses() {
     let mut wrong_server = fixture_proxy_snapshot(9);
     wrong_server
         .routes

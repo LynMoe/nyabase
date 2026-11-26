@@ -251,9 +251,6 @@ impl RoutingSnapshot {
             let Some(server) = self.servers_by_id.get(&container.server_id) else {
                 continue;
             };
-            if !server.status.eq_ignore_ascii_case("online") {
-                continue;
-            }
             if let Some(server_slug) = &parsed.server_slug {
                 if !server.slug.eq_ignore_ascii_case(server_slug) {
                     continue;
@@ -379,9 +376,6 @@ impl RoutingSnapshot {
             let Some(server) = self.servers_by_id.get(&container.server_id) else {
                 continue;
             };
-            if !server.status.eq_ignore_ascii_case("online") {
-                continue;
-            }
             let Some(route) = self.routes_by_container_id.get(&container.id) else {
                 continue;
             };

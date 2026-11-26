@@ -274,7 +274,7 @@ Vite 通过 alias 将 `@nyabase/common` 指向 `src/index.ts`，但 `index.ts` �
 SSH 代理按公钥认证、按名路由：direct-tcpip 目标是容器 IP 或 `<容器名>[.<ssh.proxyHostSuffix>]`，只在持钥用户自己的容器里解析
 （所以容器名按所有者忽略大小写唯一，`containers_owner_name_key`）。代理的公网地址是有序的「线路」（`interaction.ssh_proxy_lines`，admin 在 SSH 代理 → 线路 / `/admin/ssh-proxy/lines` 管理，名称 + host:port + 可选提示），
 不是系统设置（`ssh.proxyPublicHost/Port` 已由 000002 迁成第一条线路 `默认`）；用户经 `ssh-client-config` 读到全部线路，known_hosts 覆盖每条线路的地址。
-容器 SSH 卡片 = 「快速连接」tab（`ssh <名>.<后缀>`，旁边是一次性配置说明，ProxyJump 经用户选的线路，默认第一条）+ 每条线路一个 `ssh -J` tab（提示显示在命令下）。快照只下发有可达路由的用户 / 容器。每个用户一个主机证书 CA
+容器 SSH 卡片 = 「快速连接」tab（`ssh <名>.<后缀>`，旁边是一次性配置说明，ProxyJump 经用户选的线路，默认第一条）+ 每条线路一个 `ssh -J` tab（提示显示在命令下）。快照只下发有可达路由的用户 / 容器；可达与否不看服务器的 agent 状态（与 HTTP 代理快照相同：代理直连容器 IP，而 Backend 重启会把所有服务器标为 unreachable 直到 agent 连回，按它过滤会在每次发布 / agent 重连时撤销全部在线 SSH 连接），代理也不再读快照里服务器的 `status`（旧代理仍读，所以 Backend 照常发送）。每个用户一个主机证书 CA
 （`ssh-host-ca/`，只依赖 platform；`SshKeyCryptoService` 在 `platform/`），reconciler 在 sshd 就绪后签发确定性的主机证书并写 sshd drop-in，
 尽力而为、不让 intent 失败；guest 的 `authorized_keys` 只改标记块内的内容。
 
