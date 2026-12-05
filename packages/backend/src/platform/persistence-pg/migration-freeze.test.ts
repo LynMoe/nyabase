@@ -37,6 +37,8 @@ const RELEASED_MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
   '000014_disk-quota': '5e0609b9cfff706933e1fb5652d7e302066e0fa9e92a7c4f594d122ec5665e80',
   // Deployed to production on 2026-11-26 with a732546.
   '000015_user-last-active': '935ab97856e0f6b38dae1d7817e11438e2ad0f4a7f6519d9d52e45430fdd9026',
+  // Deployed to production on 2026-12-05 with 35c8454.
+  '000016_container-shares': 'b23738203a488a5e6d8ebfc5eea35b63fe1b3c995cf7adfc0b4204419bb3fb80',
 };
 
 describe('released SQL migrations', () => {
