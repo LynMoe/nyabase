@@ -165,9 +165,7 @@ async fn a_connection_reports_its_channels_to_several_containers_and_why_each_cl
 
     let mut channels = Vec::new();
     for ip in ["10.0.0.2", "10.0.0.3"] {
-        let route = snapshot
-            .resolve_owned_route_for_user_ip("user-a", ip)
-            .unwrap();
+        let route = snapshot.resolve_route_for_user_ip("user-a", ip).unwrap();
         let permit = connection.try_reserve_child_task().unwrap();
         permit.bind_route(&route);
         let channel =

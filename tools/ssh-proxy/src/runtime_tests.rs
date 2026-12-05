@@ -322,7 +322,7 @@ async fn every_bridged_route_is_revalidated_and_closed_on_its_own() {
     let mut closed = Vec::new();
     for ip in ["10.0.0.2", "10.0.0.4"] {
         let route = snapshot
-            .resolve_owned_route_for_user_ip("user-a", ip)
+            .resolve_route_for_user_ip("user-a", ip)
             .expect("alice owns this route");
         let permit = connection.try_reserve_child_task().expect("child slot");
         permit.bind_route(&route);

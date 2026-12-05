@@ -3,6 +3,7 @@ import { AccessModule } from './access/access.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { ContainerScriptsModule } from './container-scripts/container-scripts.module.js';
 import { ContainersModule } from './containers/containers.module.js';
+import { ContainerSharesModule } from './container-shares/container-shares.module.js';
 import { FirewallModule } from './firewall/firewall.module.js';
 import { GpuModule } from './gpu/gpu.module.js';
 import { GrantsModule } from './grants/grants.module.js';
@@ -32,6 +33,7 @@ import { VolumesModule } from './volumes/volumes.module.js';
     AccessModule,
     AuditModule,
     ContainersModule,
+    ContainerSharesModule,
     ContainerScriptsModule,
     FirewallModule,
     GpuModule,

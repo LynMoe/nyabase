@@ -170,24 +170,41 @@ export function assertMemoryGrant(
 
 // --- authorisation ------------------------------------------------------------
 
-export type ContainerAccess = 'owner' | 'admin' | 'system';
+export type ContainerAccess = 'owner' | 'shared' | 'admin' | 'system';
+
+/**
+ * What a request does with the container. Users it is shared with may `view`
+ * it and `enter` it (open the console, repair SSH: what logging in needs);
+ * `manage` (power, delete, rename, limits, GPUs, sharing) is the owner's.
+ */
+export type ContainerUse = 'view' | 'enter' | 'manage';
 
 /**
  * The one container authorisation rule: the owner gets the owner rules (live
  * server grant and its limits) whatever their role; `scope=all` (user admin
  * role required, else 403) is the explicit override that gets the
  * administrator rules (no server-grant limits), also on the user admin's own
- * containers; the system always passes. Anyone else's container is a 404.
+ * containers; the system always passes. A user the container is shared with
+ * (`shared_with`) gets `shared` for `view` and `enter` and a 403 otherwise.
+ * Anyone else's container is a 404.
  */
 export function assertCanAccess(
   actor: Actor,
-  row: { owner_id: string },
+  row: { owner_id: string; shared_with: readonly string[] },
   scope: ListScope,
+  use: ContainerUse,
 ): ContainerAccess {
   assertListScope(actor, scope, Role.UserAdmin);
   if (isSystemActor(actor)) return 'system';
   if (scope === 'all') return 'admin';
   if (row.owner_id === actor.userId) return 'owner';
+  if (actor.userId !== null && row.shared_with.includes(actor.userId)) {
+    if (use !== 'manage') return 'shared';
+    throw new ForbiddenException({
+      code: FailureCode.PermissionDenied,
+      message: 'This container is shared with you: only its owner can change it',
+    });
+  }
   throw new NotFoundException('Container not found');
 }
 

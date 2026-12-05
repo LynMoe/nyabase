@@ -102,6 +102,7 @@ function containerRow(overrides: Partial<ContainerRow> = {}): ContainerRow {
     gateway: '10.20.0.1',
     dns_servers: ['10.20.0.1'],
     login_user: 'dev',
+    owner_username: 'alice',
     ssh_public_key: null,
     ...overrides,
   };

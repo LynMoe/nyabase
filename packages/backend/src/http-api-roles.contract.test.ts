@@ -158,6 +158,8 @@ describe('HTTP API role contract', () => {
       'GET ssh-sessions', 'GET ssh-sessions/stats', 'GET ssh-sessions/:param',
       'GET users/:param', 'PATCH users/:param',
       'GET containers/:param/maintenance',
+      'GET containers/:param/shares', 'PUT containers/:param/shares/:param',
+      'DELETE containers/:param/shares/:param', 'GET user-directory',
     ]) {
       const route = routes.find((candidate) => candidate.key === key);
       expect(route, `${key} is mounted`).toBeDefined();

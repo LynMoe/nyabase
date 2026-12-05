@@ -1485,6 +1485,24 @@ describePg('Container names and the SSH proxy snapshot', () => {
       expect(afterRestart.users.map((user) => user.id)).toEqual([fixture.userId]);
       expect(afterRestart.routes.map((route) => route.containerId)).toEqual([routed.resourceId]);
       expect(afterRestart.servers).toEqual([expect.objectContaining({ id: fixture.serverId, status: 'unreachable' })]);
+
+      // Shared with an active user (who comes with their keys) and a disabled
+      // one (who does not); a share of the parked container routes no one.
+      const bob = await seedUser(database, 'bob');
+      const gone = await seedUser(database, 'gone', UserStatus.Disabled);
+      const parkedOnly = await seedUser(database, 'parked-only');
+      await database.insertInto('iam.ssh_public_keys').values(
+        { id: randomUUID(), user_id: bob, name: 'k', key_text: 'ssh-ed25519 AAAAbob', fingerprint: 'f3' },
+      ).execute();
+      await database.insertInto('control.container_shares').values([
+        { container_id: routed.resourceId, user_id: bob, created_by: fixture.userId },
+        { container_id: routed.resourceId, user_id: gone, created_by: fixture.userId },
+        { container_id: parked.resourceId, user_id: parkedOnly, created_by: fixture.userId },
+      ]).execute();
+      const shared = await snapshots.buildSnapshot();
+      expect(shared.containers).toEqual([expect.objectContaining({ id: routed.resourceId, sharedWith: [bob] })]);
+      expect(shared.users.map((user) => user.id).sort()).toEqual([fixture.userId, bob].sort());
+      expect(shared.users.find((user) => user.id === bob)?.publicKeys).toEqual(['ssh-ed25519 AAAAbob']);
     });
   });
 });

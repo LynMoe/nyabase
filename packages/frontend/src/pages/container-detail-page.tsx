@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { Gauge, History, Info, KeyRound, Terminal, TriangleAlert } from 'lucide-react';
+import { Gauge, History, Info, KeyRound, Terminal, TriangleAlert, Users } from 'lucide-react';
 import {
   ContainerStatus,
   IntentResourceType,
@@ -24,6 +24,7 @@ import { ContainerActionBar } from '../components/containers/container-action-ba
 import { ContainerConsole } from '../components/containers/container-console.js';
 import { IntentsPanel } from '../components/containers/intents-panel.js';
 import { RenameContainerButton } from '../components/containers/rename-container-button.js';
+import { SharesPanel } from '../components/containers/shares-panel.js';
 import { OverviewPanel } from '../components/containers/overview-panel.js';
 import { StoragePanel } from '../components/containers/storage-panel.js';
 import { ContainerMaintenanceSection } from '../components/container-scripts/container-maintenance-section.js';
@@ -49,8 +50,8 @@ import {
 } from '../lib/status-labels.js';
 import { ResourceRef } from '../components/refs/resource-ref.js';
 
-export type DetailTab = 'overview' | 'console' | 'ssh';
-const DETAIL_TABS: DetailTab[] = ['overview', 'console', 'ssh'];
+export type DetailTab = 'overview' | 'console' | 'ssh' | 'shares';
+const DETAIL_TABS: DetailTab[] = ['overview', 'console', 'ssh', 'shares'];
 
 export function parseDetailTab(value: unknown): DetailTab {
   return DETAIL_TABS.includes(value as DetailTab) ? (value as DetailTab) : 'overview';
@@ -63,6 +64,7 @@ const DETAIL_TAB_ITEMS = [
   ['overview', '概况', Gauge],
   ['console', '控制台', Terminal],
   ['ssh', 'SSH 连接', KeyRound],
+  ['shares', '分享', Users],
 ] as const;
 
 export default function ContainerDetailPage() {
@@ -147,6 +149,9 @@ function ContainerDetailContent({
                   </>
                 ) : null}
               </TabsContent>
+              <TabsContent value="shares">
+                {tab === 'shares' ? <SharesPanel container={container} scope={scope} /> : null}
+              </TabsContent>
             </Tabs>
           </>
         )}
@@ -155,9 +160,14 @@ function ContainerDetailContent({
   );
 }
 
-/** Container name with its status badges, breadcrumbs, the history button and the power actions. */
+/**
+ * Container name with its status badges, breadcrumbs, the history button and
+ * the power actions; a container shared with you shows who shared it instead
+ * of the owner's controls.
+ */
 function ContainerDetailHeader({ container: c, scope }: { container: ContainerDto | undefined; scope: ListScope }) {
   const admin = scope === 'all';
+  const shared = c?.viewer === 'shared';
   const containerId = c?.id ?? '';
   const [intentsOpen, setIntentsOpen] = useState(false);
   const actionPending = useResourceMutationPending(containerId);
@@ -183,7 +193,7 @@ function ContainerDetailHeader({ container: c, scope }: { container: ContainerDt
             <span className="inline-flex items-center gap-1.5">
               <span>{c.name}</span>
               <InstanceNameHint instanceName={c.instanceName} />
-              <RenameContainerButton container={c} scope={scope} />
+              {shared ? null : <RenameContainerButton container={c} scope={scope} />}
             </span>
             <StatusBadge
               label={containerStatusLabel(c.actual.status)}
@@ -209,8 +219,11 @@ function ContainerDetailHeader({ container: c, scope }: { container: ContainerDt
               <ResourceRef kind="user" id={c.ownerId} name={c.ownerDisplayName} username={c.ownerName} />
               {' · '}
             </>
+          ) : shared ? (
+            <span data-testid="shared-by">{c.ownerDisplayName ?? c.ownerName ?? '其他用户'} 分享给你 · </span>
           ) : null}
-          <ResourceRef kind="server" id={c.serverId} name={c.serverName} />
+          {/* A sharee has no page for the server: it is the one of the owner. */}
+          {shared ? c.serverName : <ResourceRef kind="server" id={c.serverId} name={c.serverName} />}
         </>
       ) : undefined}
       crumbs={[
@@ -219,7 +232,7 @@ function ContainerDetailHeader({ container: c, scope }: { container: ContainerDt
           : { label: '容器', to: '/containers' },
         { label: c?.name ?? '…' },
       ]}
-      actions={c ? (
+      actions={c && !shared ? (
         <div className="flex flex-wrap items-center gap-1">
           <Button
             type="button"

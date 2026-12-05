@@ -43,6 +43,7 @@ const actorId = 'user-1';
 const owner = testActor(actorId);
 const userAdmin = testActor('user-admin-1', Role.UserAdmin);
 const stranger = testActor('stranger-1');
+const sharee = testActor('sharee-1');
 
 function makeHarness() {
   const transaction: {
@@ -69,6 +70,7 @@ function makeHarness() {
     root_size_pending_bytes: null,
     root_pool_id: 'pool-1',
     image_id: 'image-1',
+    shared_with: [] as string[],
   };
   const repository = {
     lock: vi.fn().mockResolvedValue(row),
@@ -603,6 +605,31 @@ describe('ContainerControlService actor authorization', () => {
         .rejects.toBeInstanceOf(NotFoundException);
       await expect(harness.service.mutateGpus(actor, containerId, {}))
         .rejects.toBeInstanceOf(NotFoundException);
+    }
+    expect(harness.repository.updateDesired).not.toHaveBeenCalled();
+    expect(harness.intents.createPending).not.toHaveBeenCalled();
+  });
+
+  it('lets a user the container is shared with in, under the owner\'s grant, and nothing more', async () => {
+    const harness = makeHarness();
+    Object.assign(harness.row, { shared_with: [sharee.userId] });
+    await expect(harness.service.repairSsh(sharee, containerId)).resolves.toEqual({ woken: true });
+    await harness.service.createExecSession(sharee, containerId, { command: ['/bin/sh'], tty: true, cols: 80, rows: 24 });
+    // Admission asks the owner's grant, not the sharee's (they may have none).
+    expect(resolveServerAccessMock).toHaveBeenCalledWith(harness.transaction, actorId, serverId);
+    expect(resolveServerAccessMock).not.toHaveBeenCalledWith(expect.anything(), sharee.userId, expect.anything());
+    expect(harness.consoleSessions.create).toHaveBeenCalledWith(
+      sharee.userId, expect.anything(), containerId, expect.anything(), true,
+    );
+    for (const change of [
+      () => harness.service.action(sharee, containerId, 'stop'),
+      () => harness.service.action(sharee, containerId, 'delete'),
+      () => harness.service.updateLimits(sharee, containerId, { memBytes: 1 }),
+      () => harness.service.resizeRoot(sharee, containerId, { sizeBytes: 2_147_483_648 }),
+      () => harness.service.mutateGpus(sharee, containerId, {}),
+      () => harness.service.rename(sharee, containerId, { name: 'mine-now' }),
+    ]) {
+      await expect(change()).rejects.toBeInstanceOf(ForbiddenException);
     }
     expect(harness.repository.updateDesired).not.toHaveBeenCalled();
     expect(harness.intents.createPending).not.toHaveBeenCalled();

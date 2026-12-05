@@ -40,7 +40,8 @@ export const queryKeys = {
     preflight: (serverId: string) => ['server-preflight', serverId] as const,
   },
   gpu: {
-    devices: (serverId: string, scope: ListScope) => ['gpu-devices', scope, serverId] as const,
+    devices: (serverId: string, scope: ListScope, containerId?: string) =>
+      ['gpu-devices', scope, serverId, containerId ?? null] as const,
     server: (serverId: string) => ['server-gpu', 'admin', serverId] as const,
   },
   images: {
@@ -63,6 +64,8 @@ export const queryKeys = {
   containers: {
     adminList: ['containers', 'admin'] as const,
     userList: ['containers', 'user'] as const,
+    /** Containers others shared with the caller; under `userList`, so invalidating that covers it. */
+    sharedList: ['containers', 'user', 'shared'] as const,
     detail: (scope: Scope, containerId: string) => ['container', scope, containerId] as const,
     stats: (scope: Scope, containerId: string) => ['container', scope, containerId, 'stats'] as const,
     intents: (scope: Scope, containerId: string) => ['container-intents', scope, containerId] as const,
@@ -71,7 +74,11 @@ export const queryKeys = {
     /** The container scripts that ran or will run in it (names and state only). */
     maintenance: (scope: Scope, containerId: string) =>
       ['container-maintenance', scope, containerId] as const,
+    /** Who the container is shared with. */
+    shares: (scope: Scope, containerId: string) => ['container-shares', scope, containerId] as const,
   },
+  /** Active users matching a search, to share a container with. */
+  userDirectory: (query: string) => ['user-directory', query] as const,
   containerScripts: {
     all: ['container-scripts'] as const,
     list: ['container-scripts', 'list'] as const,

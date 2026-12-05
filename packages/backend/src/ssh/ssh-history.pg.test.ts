@@ -10,6 +10,7 @@ import {
 } from '@nyabase/common';
 import { describe, expect, it } from 'vitest';
 import { testActor } from '../iam/actor.test-helper.js';
+import { seedContainer, seedImage, seedPool, seedServer, seedUser } from '../iam/access.pg-test-helper.js';
 import { withPostgresTestDatabase } from '../platform/persistence-pg/postgres-test-harness.js';
 import { parseHistoryRecords } from './ssh-history-records.js';
 import { SshHistoryRepository } from './ssh-history.repository.js';
@@ -178,6 +179,72 @@ describePg('SSH connection history (PostgreSQL)', () => {
       expect(all.items).toHaveLength(2);
       const detail = await sessions.detail(testActor(bob, Role.UserAdmin), aliceSession.id, 'all');
       expect(detail.username).toBe('alice');
+    });
+  });
+
+  it('shows an owner everyone\'s connections to their container, others\' reduced to it', async () => {
+    await withPostgresTestDatabase(async ({ database }) => {
+      const repository = new SshHistoryRepository(database);
+      const sessions = new SshSessionsService(database);
+      const owner = await seedUser(database, 'owner');
+      const guest = await seedUser(database, 'guest');
+      const serverId = await seedServer(database);
+      const shared = await seedContainer(database, {
+        ownerId: owner, serverId, poolId: await seedPool(database, serverId), imageId: await seedImage(database),
+      });
+      const routeTo = (containerId: string, name: string) => ({
+        serverId, serverSlug: 'cpu-a', containerId, containerName: name,
+        instanceName: 'nyc-x', routedIp: '10.0.0.9',
+      });
+      const guestOwn = randomUUID();
+      const asGuest = { userId: guest, username: 'guest', login: 'guest' };
+      await repository.store(INSTANCE, 'ssh-proxy-1', parseHistoryRecords([
+        // The guest reaches the shared container and their own in one connection.
+        connection(1, {
+          ...asGuest,
+          login: 'guest.cpu-a.mine',
+          bytesFromClient: 1_100, bytesToClient: 2_200, channelsOpened: 2, channelsRejected: 2,
+          rejectedRequests: { session: 3 },
+        }),
+        channel(1, 1, 'a', { route: routeTo(shared, 'work'), bytesFromClient: 100, bytesToClient: 200 }),
+        channel(1, 2, 'a', { route: routeTo(guestOwn, 'mine'), bytesFromClient: 1_000, bytesToClient: 2_000 }),
+        channel(1, 3, null, { result: 'rejected_permit', closedAt: Date.now() }),
+        connection(2, { ...asGuest }),
+        channel(2, 1, 'a', { route: routeTo(guestOwn, 'mine') }),
+        connection(3, { userId: owner, username: 'owner', login: 'owner', bytesFromClient: 7 }),
+        channel(3, 1, 'a', { route: routeTo(shared, 'work'), bytesFromClient: 7 }),
+      ]));
+
+      const history = await sessions.list(testActor(owner), zSshSessionListQuery.parse({ containerId: shared }));
+      expect(history.items.map((item) => item.username).sort()).toEqual(['guest', 'owner']);
+      const guestSession = history.items.find((item) => item.username === 'guest')!;
+      expect(guestSession).toMatchObject({
+        bytesFromClient: 100, bytesToClient: 200, channelsOpened: 1, channelsRejected: 0, rejectedRequests: {},
+        // The jump login names the guest's own container: not the owner's to see.
+        login: 'guest',
+      });
+      expect(guestSession.targets.map((target) => target.containerId)).toEqual([shared]);
+      expect(history.items.find((item) => item.username === 'owner')).toMatchObject({ bytesFromClient: 7 });
+      // Without the container: the owner's own connections only.
+      expect((await sessions.list(testActor(owner), zSshSessionListQuery.parse({}))).items
+        .map((item) => item.username)).toEqual(['owner']);
+
+      const detail = await sessions.detail(testActor(owner), guestSession.id, undefined);
+      expect(detail.channels.map((entry) => entry.route?.containerId)).toEqual([shared]);
+      expect(detail.unrecordedRejectedChannels).toBe(0);
+      // The guest's connection that never touched it stays theirs.
+      const guestOnly = (await sessions.list(testActor(guest), zSshSessionListQuery.parse({}))).items
+        .find((item) => item.targets.every((target) => target.containerId === guestOwn))!;
+      await expect(sessions.detail(testActor(owner), guestOnly.id, undefined)).rejects.toBeInstanceOf(NotFoundException);
+      // The guest, not owning it, sees their own connections to it, whole.
+      const guestView = await sessions.list(testActor(guest), zSshSessionListQuery.parse({ containerId: shared }));
+      expect(guestView.items).toEqual([expect.objectContaining({ username: 'guest', bytesFromClient: 1_100 })]);
+
+      const stats = await sessions.stats(testActor(owner), zSshSessionStatsQuery.parse({ containerId: shared }));
+      expect(stats.topUsers.map((user) => [user.username, user.bytes]).sort()).toEqual([
+        ['guest', 300], ['owner', 7],
+      ]);
+      expect(stats.rejectedRequests).toEqual({});
     });
   });
 

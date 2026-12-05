@@ -25,7 +25,11 @@ import { containerStatusLabel, lifecyclePhaseLabel } from '../../lib/status-labe
 import { ResourceRef } from '../refs/resource-ref.js';
 import { cn } from '../../lib/utils.js';
 import { useIsNarrow } from '../../hooks/use-dom-state.js';
-import { useContainerLiveUsage, type ContainerLiveUsageIndex } from '../../hooks/use-container-live-usage.js';
+import {
+  useContainerLiveUsage,
+  useSharedContainerLiveUsage,
+  type ContainerLiveUsageIndex,
+} from '../../hooks/use-container-live-usage.js';
 import { SectionCard } from '../layout/section-card.js';
 import { ListSearch, SegmentedFilter } from '../layout/list-search.js';
 import {
@@ -163,6 +167,13 @@ function ContainerCards({ groups, columns, usage, admin, emptyLabel, isOpen, onT
   );
 }
 
+/** The server's name, linked unless the container is shared with you (it is the owner's server). */
+function ServerName({ container }: { container: ContainerDto }) {
+  return container.viewer === 'shared'
+    ? <>{container.serverName}</>
+    : <ResourceRef kind="server" id={container.serverId} name={container.serverName} />;
+}
+
 function ContainerTableRow({ container, admin, usage, columns, blank, onAction }: RowProps) {
   const pending = useResourceMutationPending(container.id);
   const sample = liveSample(container, usage.byContainer.get(container.id));
@@ -178,7 +189,7 @@ function ContainerTableRow({ container, admin, usage, columns, blank, onAction }
       ) : null}
       {columns.server ? (
         <TableCell>
-          {blank === 'server' ? null : <ResourceRef kind="server" id={container.serverId} name={container.serverName} />}
+          {blank === 'server' ? null : <ServerName container={container} />}
         </TableCell>
       ) : null}
       <TableCell>
@@ -210,13 +221,23 @@ function OwnerRef({ container }: { container: ContainerDto }) {
   return <ResourceRef kind="user" id={container.ownerId} name={container.ownerDisplayName} username={container.ownerName} />;
 }
 
-/** 终端 first (the everyday jump), then the power icons after a hairline. */
+/**
+ * 终端 first (the everyday jump), then the power icons after a hairline; a
+ * container shared with you has the terminal only (its power is the owner's).
+ */
 function RowActions({
   container,
   admin,
   pending,
   onAction,
 }: Pick<RowProps, 'container' | 'admin' | 'onAction'> & { pending: boolean }) {
+  if (container.viewer === 'shared') {
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <ConsoleShortcut container={container} admin={admin} />
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-end gap-1">
       <ConsoleShortcut container={container} admin={admin} />
@@ -317,7 +338,7 @@ function ContainerCard({ container, admin, usage, columns, onAction }: Omit<RowP
         ) : null}
         {columns.server ? (
           <>
-            <ResourceRef kind="server" id={container.serverId} name={container.serverName} />
+            <ServerName container={container} />
             {' · '}
           </>
         ) : null}
@@ -348,29 +369,34 @@ export type ContainerListGrouping = {
 /**
  * Container table with search and a status segment, shared by the user and
  * admin lists. With `grouping` (the admin list) rows fold per server or owner;
- * a search opens every group that has a match.
+ * a search opens every group that has a match. `showOwner` adds the owner
+ * column to a user's list (containers others shared with them).
  */
 export function ContainerList({
   containers,
   admin = false,
+  showOwner = false,
   grouping,
   onAction,
 }: {
   containers: ContainerDto[];
   admin?: boolean;
+  showOwner?: boolean;
   grouping?: ContainerListGrouping;
   onAction: ActionHandler;
 }) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<ContainerStatusFilter>('all');
-  const usage = useContainerLiveUsage(admin ? 'all' : 'mine');
+  const ownUsage = useContainerLiveUsage(admin ? 'all' : 'mine');
+  const sharedUsage = useSharedContainerLiveUsage(containers.map((container) => container.id), showOwner && !admin);
+  const usage = showOwner && !admin ? sharedUsage : ownUsage;
   const visible = filterContainers(containers, query, status);
   const searching = query.trim() !== '';
   const by = grouping?.value ?? 'none';
   const groups = groupContainers(visible, by);
   const folding = grouping !== undefined && by !== 'none' && !searching;
   const columns: ContainerColumns = {
-    owner: admin && by !== 'owner',
+    owner: (admin || showOwner) && by !== 'owner',
     server: by !== 'server',
     gpu: containers.some((container) => gpuCardCount(container) > 0),
   };
@@ -409,7 +435,7 @@ export function ContainerList({
               className={cn('min-w-0 flex-1 sm:flex-none', admin ? 'sm:w-72' : 'sm:w-64')}
               value={query}
               onChange={setQuery}
-              placeholder={admin ? '搜索名称、所有者、服务器、IP' : '搜索名称、服务器、IP'}
+              placeholder={admin || showOwner ? '搜索名称、所有者、服务器、IP' : '搜索名称、服务器、IP'}
             />
           </div>
         </div>

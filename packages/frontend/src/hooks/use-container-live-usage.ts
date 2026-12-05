@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, type Query } from '@tanstack/react-query';
 import {
   Role,
   type ListScope,
   type PerformanceAdminUsageResponse,
+  type PerformanceSelfResponse,
   type PerformanceUsageResponse,
 } from '@nyabase/common';
 import { api } from '../lib/api.js';
@@ -37,6 +38,32 @@ export function useContainerLiveUsage(scope: ListScope): ContainerLiveUsageIndex
     select: indexUsage,
   });
   return query.data ?? EMPTY;
+}
+
+/**
+ * Live samples for containers others shared with the user: their servers need
+ * not be among the user's own, so each is read on its own (`?containerId=`,
+ * the query the container's overview uses, so they share the cache).
+ */
+export function useSharedContainerLiveUsage(containerIds: readonly string[], enabled: boolean): ContainerLiveUsageIndex {
+  return useQueries({
+    queries: (enabled ? containerIds : []).map((containerId) => ({
+      queryKey: queryKeys.performance.self('mine', containerId),
+      queryFn: () => api.get<PerformanceSelfResponse>(scopedPath('/performance/usage', 'mine', { containerId })),
+      refetchInterval: (query: Query<PerformanceSelfResponse>) =>
+        queryPollInterval(query.state, { activeIntervalMs: 15_000 }),
+    })),
+    combine: (results) => {
+      const byContainer = new Map<string, ContainerLiveUsage>();
+      const staleServers = new Set<string>();
+      for (const { data } of results) {
+        if (!data) continue;
+        byContainer.set(data.container.containerId, data.container);
+        if (data.stale) staleServers.add(data.serverId);
+      }
+      return { byContainer, staleServers, gpuCardsByServer: new Map<string, number>() };
+    },
+  });
 }
 
 function indexUsage(response: PerformanceUsageResponse | PerformanceAdminUsageResponse): ContainerLiveUsageIndex {

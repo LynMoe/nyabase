@@ -131,8 +131,16 @@ export interface ReconcileClaimTable {
   claimed_at: ContainerGeneratedTimestamp;
 }
 
+export interface ContainerShareTable {
+  container_id: string;
+  user_id: string;
+  created_by: string | null;
+  created_at: ContainerGeneratedTimestamp;
+}
+
 export interface ContainerControlDatabase {
   'control.containers': ContainerControlTable;
+  'control.container_shares': ContainerShareTable;
   'control.container_gpu_claims': ContainerGpuClaimTable;
   'control.user_cpu_sets': UserCpuSetTable;
   'control.container_network_claims': ContainerNetworkClaimTable;

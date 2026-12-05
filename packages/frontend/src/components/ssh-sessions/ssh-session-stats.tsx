@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { Activity, Boxes, PlugZap, Users } from 'lucide-react';
 import type { ListScope, SshSessionDailyUsageDto, SshSessionStatsDto } from '@nyabase/common';
 import { api } from '../../lib/api.js';
+import { useAuthStore } from '../../store/auth.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { sortedCounts, sshHistoryLabel, sshSessionStatsPath } from '../../lib/ssh-sessions.js';
 import { formatBytes, formatBytesCompact } from '../../lib/utils.js';
@@ -57,6 +58,9 @@ function StatsBody({
   containerScoped: boolean;
 }) {
   const { totals } = stats;
+  const me = useAuthStore((state) => state.user?.id);
+  // Everyone's for an admin; for a user, only when someone else connected (to a container they shared).
+  const byUser = scope === 'all' || stats.topUsers.some((entry) => entry.userId !== me);
   const closeReasons = sortedCounts(stats.closeReasons);
   const rejected = sortedCounts(stats.rejectedRequests);
   return (
@@ -100,7 +104,7 @@ function StatsBody({
             }))}
           />
         ) : null}
-        {scope === 'all' ? (
+        {byUser ? (
           <TopTable
             title="流量最多的用户"
             empty="没有连接"

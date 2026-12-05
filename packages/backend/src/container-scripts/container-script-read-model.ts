@@ -9,6 +9,7 @@ import {
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
 import { derivedStateSql } from './container-script-scope.js';
+import { SHARED_WITH } from '../platform/persistence-pg/container-shares.js';
 
 export function emptyCounts(): ContainerScriptCounts {
   return Object.fromEntries(CONTAINER_SCRIPT_TARGET_STATES.map((state) => [state, 0])) as ContainerScriptCounts;
@@ -259,10 +260,12 @@ export class ContainerScriptReadModel {
       .execute();
   }
 
-  async containerOwner(containerId: string): Promise<{ owner_id: string } | undefined> {
+  /** Who may see the container: its owner and the users it is shared with. */
+  async containerAudience(containerId: string): Promise<{ owner_id: string; shared_with: string[] } | undefined> {
     return this.database
       .selectFrom('control.containers')
       .select('owner_id')
+      .select(SHARED_WITH)
       .where('id', '=', containerId)
       .executeTakeFirst();
   }

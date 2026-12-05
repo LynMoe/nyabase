@@ -16,6 +16,8 @@ import {
   IntentKind,
   IntentResourceType,
   type ContainerDto,
+  type ContainerListScope,
+  type ContainerViewer,
   type CreateContainerRequest,
   type CreateExecSessionRequest,
   type ListScope,
@@ -41,6 +43,7 @@ import { ContainerSshConvergenceService } from './container-ssh.js';
 import {
   ACCESS_LAPSE_STOP_REASON,
   ContainerControlRepository,
+  type ContainerAccessRow,
   type ContainerRow,
 } from './container-control.repository.js';
 import { VolumeAttachmentsService } from '../volumes/volume-attachments.service.js';
@@ -67,6 +70,11 @@ import { isUniqueViolation } from '../volumes/volume-rules.js';
 
 type ContainerAction = 'start' | 'stop' | 'restart' | 'delete';
 type DesiredValues = Parameters<ContainerControlRepository['updateDesired']>[2];
+
+/** How the DTO presents the container to a caller with this access. */
+function viewerOf(access: ContainerAccess): ContainerViewer {
+  return access === 'owner' || access === 'shared' ? access : 'admin';
+}
 
 /** Phases in which a container can still be running: the access-lapse stop applies. */
 const STOPPABLE_PHASES: ReadonlySet<string> = new Set([ContainerPhase.Active, ContainerPhase.Provisioning]);
@@ -102,23 +110,28 @@ export class ContainerControlService {
     private readonly proxySnapshots: ProxySnapshotNotifierService,
   ) {}
 
+  /** `mine`: what the caller owns; `shared`: what others shared with them; `all`: everyone's. */
   async list(
     actor: Actor,
-    filters: { scope?: ListScope; serverId?: string } = {},
+    filters: { scope?: ContainerListScope; serverId?: string } = {},
   ): Promise<ContainerDto[]> {
     const scope = filters.scope ?? 'mine';
+    if (scope === 'shared') {
+      const rows = await this.repository.list({ sharedWith: requireUserId(actor), serverId: filters.serverId });
+      return this.dtos.toContainerDtos(rows, 'shared');
+    }
     assertListScope(actor, scope, Role.UserAdmin);
     const rows = await this.repository.list({
       ownerId: scope === 'mine' ? requireUserId(actor) : undefined,
       serverId: filters.serverId,
     });
-    return this.dtos.toContainerDtos(rows);
+    return this.dtos.toContainerDtos(rows, scope === 'mine' ? 'owner' : 'admin');
   }
 
   async get(actor: Actor, containerId: string, scope: ListScope = 'mine'): Promise<ContainerDto> {
     const row = await this.requireContainer(containerId);
-    assertCanAccess(actor, row, scope);
-    return (await this.dtos.toContainerDtos([row]))[0]!;
+    const access = assertCanAccess(actor, row, scope, 'view');
+    return (await this.dtos.toContainerDtos([row], viewerOf(access)))[0]!;
   }
 
   async create(
@@ -141,7 +154,7 @@ export class ContainerControlService {
     scope: ListScope = 'mine',
   ): Promise<{ woken: boolean }> {
     const row = await this.requireContainer(containerId);
-    assertCanAccess(actor, row, scope);
+    assertCanAccess(actor, row, scope, 'enter');
     if (row.lifecycle_phase !== 'active') {
       throw new ConflictException({
         code: FailureCode.InvalidInput,
@@ -256,7 +269,7 @@ export class ContainerControlService {
     return this.transactions.run(async (transaction) => {
       const current = await this.repository.lock(containerId, transaction);
       if (!current) throw new NotFoundException('Container not found');
-      const access = assertCanAccess(actor, current, scope);
+      const access = assertCanAccess(actor, current, scope, 'manage');
       if (current.lifecycle_phase === ContainerPhase.Deleting) {
         throw new ConflictException({
           code: FailureCode.InstanceBusy,
@@ -279,7 +292,7 @@ export class ContainerControlService {
       );
       let grantPciAddresses: readonly string[] = [];
       if (access === 'owner') {
-        const grant = await this.requireLiveGrant(transaction, actor, current);
+        const grant = await this.requireLiveGrant(transaction, current);
         grantPciAddresses = grant.gpuPciAddresses;
       }
       const mutated = await mutateGpuContainer({
@@ -328,7 +341,7 @@ export class ContainerControlService {
     containerId: string,
     scope: ListScope = 'mine',
   ): Promise<VolumeAttachmentDto[]> {
-    assertCanAccess(actor, await this.requireContainer(containerId), scope);
+    assertCanAccess(actor, await this.requireContainer(containerId), scope, 'view');
     return this.volumes.listForContainer(containerId, 'local');
   }
 
@@ -337,13 +350,13 @@ export class ContainerControlService {
     containerId: string,
     scope: ListScope = 'mine',
   ): Promise<VolumeAttachmentDto[]> {
-    assertCanAccess(actor, await this.requireContainer(containerId), scope);
+    assertCanAccess(actor, await this.requireContainer(containerId), scope, 'view');
     return this.volumes.listForContainer(containerId, 'shared');
   }
 
   async getStats(actor: Actor, containerId: string, scope: ListScope = 'mine') {
     const row = await this.requireContainer(containerId);
-    assertCanAccess(actor, row, scope);
+    assertCanAccess(actor, row, scope, 'view');
     return this.stats(row);
   }
 
@@ -357,13 +370,12 @@ export class ContainerControlService {
       throw new ForbiddenException('Container console admission needs a signed-in user');
     }
     const row = await this.requireContainer(containerId);
-    assertCanAccess(actor, row, scope);
-    let access: ContainerAccess = 'owner';
-    await this.transactions.run(async (transaction) => {
+    assertCanAccess(actor, row, scope, 'enter');
+    const access = await this.transactions.run(async (transaction) => {
       const current = await this.repository.lock(containerId, transaction);
       if (!current) throw new NotFoundException('Container not found');
-      access = assertCanAccess(actor, current, scope);
-      await this.enforceInTransaction(transaction, actor, current, access);
+      const locked = assertCanAccess(actor, current, scope, 'enter');
+      await this.enforceInTransaction(transaction, actor, current, locked);
       const currentRoute = await this.repository.currentRoute(containerId, transaction);
       if (
         containerStatus(currentRoute?.instance_status, current.power_intent as ContainerPowerIntent)
@@ -371,14 +383,14 @@ export class ContainerControlService {
       ) {
         throw new ConflictException({ code: FailureCode.InstanceBusy, message: 'Container is not running' });
       }
-      return currentRoute;
+      return locked;
     });
     const session = await this.consoleSessions.create(
       actor.userId,
       actor.authVersion,
       containerId,
       request,
-      access !== 'owner',
+      access === 'shared',
     );
     try {
       await this.transactions.run(async (transaction) => {
@@ -450,7 +462,7 @@ export class ContainerControlService {
   ): Promise<IntentAcceptedDto> {
     const current = await this.repository.lock(containerId, transaction);
     if (!current) throw new NotFoundException('Container not found');
-    const access = assertCanAccess(actor, current, scope);
+    const access = assertCanAccess(actor, current, scope, 'manage');
     // Stopping or deleting only shrinks what the owner uses, so it needs no
     // current coverage: an owner in the grace period can still do both.
     const grant = await this.enforceInTransaction(
@@ -577,7 +589,7 @@ export class ContainerControlService {
     const result = await this.transactions.run(async (transaction) => {
       const current = await this.repository.lock(containerId, transaction);
       if (!current) throw new NotFoundException('Container not found');
-      const access = assertCanAccess(actor, current, scope);
+      const access = assertCanAccess(actor, current, scope, 'manage');
       if (current.lifecycle_phase === ContainerPhase.Deleting) {
         throw new ConflictException({
           code: FailureCode.InstanceBusy,
@@ -645,32 +657,33 @@ export class ContainerControlService {
   /** The owner must hold current coverage of the container's server. */
   private async requireLiveGrant(
     transaction: Transaction<NyabaseDatabase>,
-    actor: Actor,
-    container: { server_id: string },
+    container: { owner_id: string; server_id: string },
   ): Promise<ServerAccess> {
-    const grant = await resolveServerAccess(transaction, requireUserId(actor), container.server_id);
+    const grant = await resolveServerAccess(transaction, container.owner_id, container.server_id);
     if (!grant) throw new ForbiddenException('Server access was revoked');
     return grant;
   }
 
   /**
    * Owners must still hold a live server grant (unless `coverage` is
-   * `optional`, for actions that never grow usage), administrators must still
-   * hold the role; the system needs neither. Returns the owner's grant.
+   * `optional`, for actions that never grow usage), and so must the owner of
+   * a container a user enters as one it is shared with (it runs on the
+   * owner's grant); administrators must still hold the role; the system
+   * needs neither. Returns the owner's grant, null for the other two.
    */
   private async enforceInTransaction(
     transaction: Transaction<NyabaseDatabase>,
     actor: Actor,
-    container: { server_id: string },
+    container: { owner_id: string; server_id: string },
     level: ContainerAccess,
     coverage: 'required' | 'optional' = 'required',
   ): Promise<ServerAccess | null> {
     if (level === 'admin') await this.assertAdminInTransaction(transaction, actor);
-    if (level !== 'owner') return null;
+    if (level === 'admin' || level === 'system') return null;
     if (coverage === 'optional') {
-      return resolveServerAccess(transaction, requireUserId(actor), container.server_id);
+      return resolveServerAccess(transaction, container.owner_id, container.server_id);
     }
-    return this.requireLiveGrant(transaction, actor, container);
+    return this.requireLiveGrant(transaction, container);
   }
 
   /**
@@ -759,7 +772,7 @@ export class ContainerControlService {
     if (failure) throw new ConflictException(failure);
   }
 
-  private async requireContainer(id: string): Promise<ContainerRow> {
+  private async requireContainer(id: string): Promise<ContainerAccessRow> {
     const row = await this.repository.find(id);
     if (!row) throw new NotFoundException('Container not found');
     return row;

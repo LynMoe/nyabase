@@ -209,6 +209,7 @@ function createBootstrapContext(
     audit as never,
     new AccessChangeNotifier(),
     new SessionRevocationService(),
+    { reconcileSharedWith: async () => undefined } as never,
   );
   const app = new IamBootstrapService(users);
   return { app, auth };

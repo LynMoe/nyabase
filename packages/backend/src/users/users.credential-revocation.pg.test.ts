@@ -206,6 +206,7 @@ async function setup(database: Kysely<NyabaseDatabase>) {
     audit as never,
     new AccessChangeNotifier(),
     sessions,
+    { reconcileSharedWith: async () => undefined } as never,
   );
   const admin = await users.createUser({
     username: 'root-admin', password: 'admin-password-1', displayName: 'Admin', role: Role.Admin,

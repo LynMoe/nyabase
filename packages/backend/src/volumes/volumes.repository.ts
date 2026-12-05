@@ -326,6 +326,8 @@ export class VolumesRepository {
       .selectAll('a')
       .select([
         'v.name as volume_name',
+        'v.size_bytes as volume_size_bytes',
+        'v.used_bytes as volume_used_bytes',
         'v.shared_backend_id as shared_backend_id',
         'p.catalog_state as catalog_state',
         sql<boolean>`coalesce(disk_pool.maintenance, disk_backend.maintenance, false)`.as('maintenance'),

@@ -1,13 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Pencil } from 'lucide-react';
-import type {
-  ContainerDto,
-  ListScope,
-  SharedVolumeDto,
-  VolumeAttachmentDto,
-  VolumeDto,
-} from '@nyabase/common';
+import type { ContainerDto, ListScope, VolumeAttachmentDto } from '@nyabase/common';
 import { Button } from '../ui/button.js';
 import {
   Table,
@@ -33,31 +27,6 @@ import { observedRootUsedBytes } from '../../lib/storage-shrink.js';
 import { RootSizeDialog } from './spec-panel.js';
 import { ResourceRef } from '../refs/resource-ref.js';
 
-type VolumeUsage = {
-  id: string;
-  sizeBytes: number;
-  usedBytes: number | null;
-};
-
-/**
- * The volumes behind the mounts, for their size and data: the owner's own, or
- * (`scope=all`) every volume on the container's server and every shared one.
- */
-function useVolumeUsage(container: ContainerDto, scope: ListScope): ReadonlyMap<string, VolumeUsage> {
-  const admin = scope === 'all';
-  const local = useQuery({
-    queryKey: admin ? queryKeys.volumes.adminByServer(container.serverId) : queryKeys.volumes.user,
-    queryFn: () => api.get<VolumeDto[]>(admin ? `/volumes?scope=all&serverId=${container.serverId}` : '/volumes'),
-  });
-  const shared = useQuery({
-    queryKey: admin ? queryKeys.sharedVolumes.admin : queryKeys.sharedVolumes.user,
-    queryFn: () => api.get<SharedVolumeDto[]>(admin ? '/shared-volumes?scope=all' : '/shared-volumes'),
-  });
-  return new Map<string, VolumeUsage>(
-    [...(local.data ?? []), ...(shared.data ?? [])].map((volume) => [volume.id, volume]),
-  );
-}
-
 /**
  * The container's storage: the system disk (resizable) and the mounts of the
  * owner's data disks and shared storage, which the platform makes in every
@@ -68,7 +37,6 @@ export function StoragePanel({ container, scope }: { container: ContainerDto; sc
   const [rootOpen, setRootOpen] = useState(false);
   const [rootOrchestrateSize, setRootOrchestrateSize] = useState<number | null>(null);
   const invalidate = useInvalidateContainer(scope, containerId);
-  const usageById = useVolumeUsage(container, scope);
 
   const attachmentsQuery = useQuery({
     queryKey: queryKeys.containers.attachments(scope, containerId),
@@ -116,17 +84,19 @@ export function StoragePanel({ container, scope }: { container: ContainerDto; sc
                   </TableCell>
                   <TableCell>已挂载</TableCell>
                   <TableCell className="text-right">
-                    <Button size="sm" variant="outline" onClick={() => setRootOpen(true)} data-testid="edit-root-size">
-                      <Pencil className="h-3.5 w-3.5" />调整容量
-                    </Button>
+                    {container.viewer === 'shared' ? null : (
+                      <Button size="sm" variant="outline" onClick={() => setRootOpen(true)} data-testid="edit-root-size">
+                        <Pencil className="h-3.5 w-3.5" />调整容量
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
                 {sortMounts(attachments).map((attachment) => (
                   <AttachmentRow
                     key={attachment.id}
                     attachment={attachment}
-                    usage={usageById.get(attachment.volumeId)}
                     scope={scope}
+                    linked={container.viewer !== 'shared'}
                   />
                 ))}
               </TableBody>
@@ -166,32 +136,35 @@ function sortMounts(attachments: readonly VolumeAttachmentDto[]): VolumeAttachme
   ));
 }
 
+/** One mount; `linked` names the volume as a link (the owner's or an admin's view: a sharee has no volume page for it). */
 function AttachmentRow({
   attachment,
-  usage,
   scope,
+  linked,
 }: {
   attachment: VolumeAttachmentDto;
-  usage?: VolumeUsage;
   scope: ListScope;
+  linked: boolean;
 }) {
   const status = mountStatus(attachment);
   return (
     <TableRow data-testid={`mount-${attachment.id}`}>
       <TableCell>
-        <ResourceRef
-          kind={attachment.kind === 'shared' ? 'shared-volume' : 'volume'}
-          id={attachment.volumeId}
-          name={attachment.volumeName}
-          scope={scope}
-        />
+        {linked ? (
+          <ResourceRef
+            kind={attachment.kind === 'shared' ? 'shared-volume' : 'volume'}
+            id={attachment.volumeId}
+            name={attachment.volumeName}
+            scope={scope}
+          />
+        ) : attachment.volumeName}
       </TableCell>
       <TableCell>{attachment.kind === 'shared' ? '共享存储' : '数据盘'}</TableCell>
       <TableCell className="min-w-32 whitespace-normal">
         <span className="font-mono text-xs [overflow-wrap:anywhere]">{attachment.containerPath}</span>
       </TableCell>
       <TableCell>
-        {usage ? <UsageMeter used={usage.usedBytes} total={usage.sizeBytes} /> : '—'}
+        <UsageMeter used={attachment.usedBytes} total={attachment.sizeBytes} />
       </TableCell>
       <TableCell className="max-w-[18rem] whitespace-normal">
         <span className={cn('inline-flex items-center gap-1', status.tone === 'warning' && 'text-warning')}>

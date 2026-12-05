@@ -16,6 +16,8 @@ export const MAX_PLATFORM_SERVERS = 16;
 export const MAX_PLATFORM_IMAGES = 256;
 export const MAX_SSH_PUBLIC_KEYS_PER_USER = 4;
 export const MAX_SSH_PUBLIC_KEY_TEXT_LENGTH = 1_024;
+/** Users one container can be shared with (each adds their keys to the guest and the SSH proxy snapshot). */
+export const MAX_CONTAINER_SHARES = 16;
 
 export const MAX_SSH_PROXY_CONTAINERS =
   MAX_PLATFORM_SERVERS * MAX_MANAGED_CONTAINERS_PER_SERVER;

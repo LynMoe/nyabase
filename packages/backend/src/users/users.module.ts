@@ -3,6 +3,7 @@ import { IamBootstrapService } from './iam-bootstrap.service.js';
 import { UsersService } from './users.service.js';
 import { UserSshKeysService } from './user-ssh-keys.service.js';
 import { UsersController } from './users.controller.js';
+import { UserDirectoryController } from './user-directory.controller.js';
 import { ContainersModule } from '../containers/containers.module.js';
 import { SshModule } from '../ssh/ssh.module.js';
 import { SshHostCaModule } from '../ssh-host-ca/ssh-host-ca.module.js';
@@ -17,7 +18,7 @@ import { ProxySnapshotNotifierModule } from '../proxy-snapshots/proxy-snapshot-n
     ProxySnapshotNotifierModule,
   ],
   providers: [UsersService, UserSshKeysService, SshClientConfigService, IamBootstrapService],
-  controllers: [UsersController],
+  controllers: [UsersController, UserDirectoryController],
   exports: [UsersService],
 })
 export class UsersModule {}

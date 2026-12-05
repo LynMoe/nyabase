@@ -45,7 +45,7 @@ pub(crate) struct ProxySshSession {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct OwnedResolvedRoute {
+pub(crate) struct AuthorizedRoute {
     pub(crate) user_id: String,
     pub(crate) username: String,
     pub(crate) server_id: String,
@@ -56,7 +56,7 @@ pub(crate) struct OwnedResolvedRoute {
     pub(crate) routed_ip: String,
 }
 
-impl OwnedResolvedRoute {
+impl AuthorizedRoute {
     /// The container's name is a label: renaming it does not change who may reach what.
     pub(crate) fn same_authority(&self, other: &Self) -> bool {
         self.user_id == other.user_id
@@ -72,9 +72,9 @@ impl OwnedResolvedRoute {
 pub(crate) fn resolve_owned_route(
     snapshot: &RoutingSnapshot,
     login: &str,
-) -> Result<OwnedResolvedRoute, RejectReason> {
+) -> Result<AuthorizedRoute, RejectReason> {
     match snapshot.resolve_login(login) {
-        RouteResolution::Accepted(route) => Ok(OwnedResolvedRoute {
+        RouteResolution::Accepted(route) => Ok(AuthorizedRoute {
             user_id: route.user.id.clone(),
             username: route.user.username.clone(),
             server_id: route.server.id.clone(),
@@ -153,11 +153,11 @@ impl ProxySshSession {
     }
 
     /// `target` is the `direct-tcpip` host: a routed IP or a container name.
-    pub(crate) fn authorized_route_for_target(&self, target: &str) -> Result<OwnedResolvedRoute> {
+    pub(crate) fn authorized_route_for_target(&self, target: &str) -> Result<AuthorizedRoute> {
         let user_id = self.authorized_user_id()?;
         let snapshot = self.authorizing_snapshot()?;
         snapshot
-            .resolve_owned_route_for_user_target(&user_id, target)
+            .resolve_route_for_user_target(&user_id, target)
             .map_err(|reason| anyhow::anyhow!(reason.to_string()))
     }
 
@@ -167,7 +167,7 @@ impl ProxySshSession {
         &self,
         login: Option<&str>,
         username: Option<&str>,
-        route: Option<&OwnedResolvedRoute>,
+        route: Option<&AuthorizedRoute>,
         ok: bool,
         reason: Option<&str>,
     ) {
@@ -197,7 +197,7 @@ impl ProxySshSession {
         result: &'static str,
         target: (&str, u32),
         originator: &str,
-        route: Option<&OwnedResolvedRoute>,
+        route: Option<&AuthorizedRoute>,
     ) {
         emit_metric(
             &self.telemetry,

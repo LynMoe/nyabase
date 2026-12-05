@@ -9,6 +9,7 @@ import type { Kysely } from 'kysely';
 import type { CreateExecSessionRequest, ExecSessionResponse } from '@nyabase/common';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
+import { isSharedWith } from '../platform/persistence-pg/container-shares.js';
 import type { IncusClientPort, IncusExecWebSocketSession } from '../incus/index.js';
 import { EphemeralStore } from '../platform/ephemeral-store.js';
 import { SessionRevocationService } from '../iam/session-revocation.service.js';
@@ -27,7 +28,11 @@ export interface ConsoleSession {
   tty: boolean;
   cols: number;
   rows: number;
-  admin: boolean;
+  /**
+   * Opened by a user the container is shared with: the console checks the
+   * share again once registered (`stillPermitted`), and unsharing closes it.
+   */
+  shared: boolean;
   /** `SessionRevocationService` generation of the actor when the session was created. */
   revocationGeneration: number;
   state: 'unclaimed' | 'claimed';
@@ -47,7 +52,7 @@ export class ConsoleSessionService {
     authVersion: number,
     containerId: string,
     request: CreateExecSessionRequest,
-    admin: boolean,
+    shared: boolean,
   ): Promise<ExecSessionResponse> {
     const row = await this.database
       .selectFrom('control.containers as container')
@@ -84,7 +89,7 @@ export class ConsoleSessionService {
       tty: request.tty,
       cols: request.cols,
       rows: request.rows,
-      admin,
+      shared,
       revocationGeneration: this.revocations.generation(actorId),
       state: 'unclaimed',
       expiresAt,
@@ -166,6 +171,15 @@ export class ConsoleSessionService {
       return null;
     }
     return session;
+  }
+
+  /**
+   * Whether a console opened by a user the container is shared with may still
+   * run: the share must still exist. Read after the console is registered, so
+   * an unshare committing after this read reaches it through `closeForContainer`.
+   */
+  async stillPermitted(session: Pick<ConsoleSession, 'shared' | 'actorId' | 'containerId'>): Promise<boolean> {
+    return !session.shared || isSharedWith(this.database, session.containerId, session.actorId);
   }
 
   /** The actor was disabled, deleted, re-roled or re-keyed since the session was created. */

@@ -54,13 +54,14 @@ function harness() {
       tty: true,
       cols: 80,
       rows: 24,
-      admin: false,
+      shared: false,
       revocationGeneration: generationAtCreate.get(actorId) ?? 0,
       state: 'claimed',
       expiresAt: new Date().toISOString(),
     })),
     isRevoked: (session: ConsoleSession) =>
       revocations.generation(session.actorId) !== session.revocationGeneration,
+    stillPermitted: vi.fn(async () => true),
     release: vi.fn(),
     openExec: vi.fn(async () => physical),
   };

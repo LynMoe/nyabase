@@ -262,7 +262,11 @@ export class ContainerReconciler implements ManagedReconciler, OnModuleInit {
         (hostPublicKey) => this.hostCa.certify({
           ownerId: row.owner_id,
           hostPublicKey,
-          principals: hostCertificatePrincipals(row.name, this.config.get<string>('ssh.proxyHostSuffix')),
+          principals: hostCertificatePrincipals(
+            row.name,
+            row.owner_username,
+            this.config.get<string>('ssh.proxyHostSuffix'),
+          ),
           keyId: `nyabase:${row.id}`,
         }),
         () => this.auditMutate(context.intent, 'POST', `/1.0/instances/${name}/exec`, name),

@@ -43,7 +43,7 @@ export default function ContainerUsagePage({
     refetchInterval: (query) => queryPollInterval(query.state, { activeIntervalMs: 15_000 }),
   });
   const serverId = selfQuery.data?.serverId;
-  const gpuNames = useGpuNames(serverId, scope);
+  const gpuNames = useGpuNames(serverId, scope, containerId);
   const seriesQuery = useQuery({
     queryKey: queryKeys.performance.multi(scope, serverId ?? '', containerId, range),
     queryFn: () => api.get<PerformanceMultiSeriesResponse>(

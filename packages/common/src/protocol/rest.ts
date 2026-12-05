@@ -485,6 +485,9 @@ export interface VolumeAttachmentDto {
   kind: 'local' | 'shared';
   /** The disk is under maintenance: left out of the container for now. */
   maintenance: boolean;
+  /** The volume's size and data (null while unknown), so a mount reads on its own. */
+  sizeBytes: number;
+  usedBytes: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -622,7 +625,11 @@ export interface ContainerSshDto {
   status: 'disabled' | 'container_stopped' | 'running' | 'error' | 'unknown' | 'key_applied_sshd_missing';
   ready: boolean;
   loginUser: string;
-  /** `<name>.<suffix>`: the SSH proxy resolves it among the owner's containers. */
+  /**
+   * What the viewer types to reach the container through the SSH proxy:
+   * `<name>.<suffix>` for the owner (resolved among their own containers),
+   * `<name>.<owner>.<suffix>` for a user it is shared with.
+   */
   hostName: string;
   observedAt: string | null;
   lastError: string | null;
@@ -636,6 +643,13 @@ export type ContainerAccessDto =
   | { phase: 'live'; expiresAt: string | null }
   | { phase: 'grace'; purgeAt: string }
   | { phase: 'none' };
+
+/**
+ * How the caller sees the container: `owner`; `shared`, a user the owner
+ * shared it with (console, SSH login and SSH repair; everything else read
+ * only); `admin`, the user admin override (`scope=all`).
+ */
+export type ContainerViewer = 'owner' | 'shared' | 'admin';
 
 export interface ContainerDto {
   id: string;
@@ -672,6 +686,7 @@ export interface ContainerDto {
   volumes: VolumeAttachmentDto[];
   sharedVolumes: VolumeAttachmentDto[];
   access: ContainerAccessDto;
+  viewer: ContainerViewer;
   needsAttention: boolean;
   failureCode: string | null;
   failureReason: string | null;
@@ -680,6 +695,23 @@ export interface ContainerDto {
   actions: Record<ContainerAction, ActionAvailability>;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A user the container is shared with. */
+export interface ContainerShareDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  /** Who shared it: the owner, or a user admin (null only if that row was ever removed). */
+  createdBy: string | null;
+  createdAt: string;
+}
+
+/** An active user, as the user directory lists them for sharing. */
+export interface UserDirectoryEntryDto {
+  id: string;
+  username: string;
+  displayName: string;
 }
 
 export interface IntentFailureDto {

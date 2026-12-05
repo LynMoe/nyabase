@@ -23,6 +23,12 @@ export default function ContainersPage() {
     queryFn: () => api.get<ContainerDto[]>('/containers'),
     refetchInterval: (query) => queryPollInterval(query.state, { activeIntervalMs: 5_000 }),
   });
+  const sharedQuery = useQuery({
+    queryKey: queryKeys.containers.sharedList,
+    queryFn: () => api.get<ContainerDto[]>('/containers?scope=shared'),
+    refetchInterval: (query) => queryPollInterval(query.state, { activeIntervalMs: 5_000 }),
+  });
+  const shared = sharedQuery.data ?? [];
   const action = useActionMutation({
     mutationFn: ({ actionName, containerId }: { actionName: Extract<ContainerAction, 'start' | 'stop' | 'restart'>; containerId: string }) =>
       api.post<IntentAcceptedDto>(`/containers/${containerId}/actions/${actionName}`),
@@ -59,7 +65,7 @@ export default function ContainersPage() {
         showEmpty={containersQuery.data?.length === 0}
         empty={
           <EmptyState
-            title="还没有容器"
+            title={shared.length > 0 ? '还没有自己的容器' : '还没有容器'}
             action={<Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" />新建容器</Button>}
           />
         }
@@ -68,6 +74,12 @@ export default function ContainersPage() {
           <ContainerList containers={containers} onAction={onPowerAction} />
         )}
       </QueryView>
+      {shared.length > 0 ? (
+        <section className="space-y-2" data-testid="shared-containers">
+          <h2 className="text-sm font-medium text-muted-foreground">共享给我的 · {shared.length} 个</h2>
+          <ContainerList containers={shared} showOwner onAction={onPowerAction} />
+        </section>
+      ) : null}
       <CreateContainerDialog open={createOpen} onOpenChange={setCreateOpen} />
     </Page>
   );

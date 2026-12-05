@@ -221,6 +221,8 @@ export enum FailureCode {
   ServerAlreadyConnected = 'SERVER_ALREADY_CONNECTED',
   TrustTokenExpired = 'TRUST_TOKEN_EXPIRED',
   InstanceBusy = 'INSTANCE_BUSY',
+  /** The container is shared with `MAX_CONTAINER_SHARES` people already. */
+  ContainerShareLimit = 'CONTAINER_SHARE_LIMIT',
   PreflightCleanupFailed = 'PREFLIGHT_CLEANUP_FAILED',
   PreflightFailed = 'PREFLIGHT_FAILED',
   PermissionDenied = 'PERMISSION_DENIED',
@@ -243,6 +245,8 @@ export enum AuditAction {
   AttachVolume = 'container.volume.attach',
   DetachVolume = 'container.volume.detach',
   CreateExecSession = 'container.exec_session.create',
+  ShareContainer = 'container.share.add',
+  UnshareContainer = 'container.share.remove',
   CreateServer = 'server.create',
   UpdateServer = 'server.update',
   UpdateServerGpu = 'server.gpu.update',

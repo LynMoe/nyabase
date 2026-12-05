@@ -50,15 +50,21 @@ interface GpuDevice {
   model: string;
 }
 
-export function useGpuNames(serverId: string | undefined, scope: ListScope): ReadonlyMap<string, string> {
+/**
+ * Card names by PCI address. A user reads the cards of their grant on the
+ * server, or with `containerId` the cards that container holds (a container
+ * shared with them runs on its owner's server and grant).
+ */
+export function useGpuNames(serverId: string | undefined, scope: ListScope, containerId?: string): ReadonlyMap<string, string> {
   const userAdmin = useHasRole(Role.UserAdmin);
   const privileged = scope === 'all' || userAdmin;
+  const byContainer = privileged ? undefined : containerId;
   const query = useQuery({
-    queryKey: queryKeys.gpu.devices(serverId ?? '', privileged ? 'all' : 'mine'),
+    queryKey: queryKeys.gpu.devices(serverId ?? '', privileged ? 'all' : 'mine', byContainer),
     enabled: Boolean(serverId),
     staleTime: 60_000,
     queryFn: () => api.get<{ items: GpuDevice[] }>(
-      scopedPath(`/servers/${serverId}/gpus`, privileged ? 'all' : 'mine'),
+      scopedPath(`/servers/${serverId}/gpus`, privileged ? 'all' : 'mine', byContainer ? { containerId: byContainer } : undefined),
     ),
   });
   const names = new Map<string, string>();

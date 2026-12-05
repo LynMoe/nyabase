@@ -3,12 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { Copy, FileCode, KeyRound } from 'lucide-react';
 import {
   type ContainerDto,
+  type ContainerShareDto,
   type ListScope,
   type SshClientConfigDto,
   type SshProxyLineDto,
   formatSshAgentSetupPrompt,
   formatSshClientConfig,
   formatSshJumpCommand,
+  sshQualifiedContainerHostName,
 } from '@nyabase/common';
 import { Button } from '../ui/button.js';
 import { Hint } from '../ui/hint.js';
@@ -34,9 +36,20 @@ import { scopedPath } from '../../lib/scoped-paths.js';
 export function SshLoginCard({ container, scope }: { container: ContainerDto; scope: ListScope }) {
   const [configOpen, setConfigOpen] = useState(false);
   const authUser = useAuthStore((state) => state.user);
-  const ownContainer = scope !== 'all' || (authUser !== null && container.ownerId === authUser.id);
-  const sshKeys = useMySshKeys(ownContainer);
-  const login = useSshLogin(container, ownContainer);
+  // Your keys reach your own containers and those shared with you; the
+  // administrator view of someone else's container has a login of yours only
+  // when it is shared with you too (by the owner's qualified name).
+  const othersInAdminView = container.viewer === 'admin' && authUser !== null && container.ownerId !== authUser.id;
+  const shares = useQuery({
+    queryKey: queryKeys.containers.shares(scope, container.id),
+    queryFn: () => api.get<ContainerShareDto[]>(scopedPath(`/containers/${container.id}/shares`, scope)),
+    enabled: othersInAdminView,
+  });
+  const sharedWithMe = container.viewer === 'shared'
+    || (othersInAdminView && (shares.data ?? []).some((share) => share.userId === authUser.id));
+  const canLogin = !othersInAdminView || sharedWithMe;
+  const sshKeys = useMySshKeys(canLogin);
+  const login = useSshLogin(container, canLogin, sharedWithMe);
   const invalidate = useInvalidateContainer(scope, container.id);
   const repairSsh = useActionMutation({
     mutationFn: () => api.post<{ woken: boolean }>(scopedPath(`/containers/${container.id}/actions/repair-ssh`, scope)),
@@ -61,11 +74,18 @@ export function SshLoginCard({ container, scope }: { container: ContainerDto; sc
       )}
     >
       <div className="space-y-4">
-        {ownContainer && sshKeys.missing ? <SshKeyNotice variant="inline" /> : null}
-        {!ownContainer ? (
-          <p className="text-sm text-muted-foreground">仅所有者（{container.ownerDisplayName ?? container.ownerName ?? '其他用户'}）可登录</p>
+        {canLogin && sshKeys.missing ? <SshKeyNotice variant="inline" /> : null}
+        {!canLogin ? (
+          <p className="text-sm text-muted-foreground">仅所有者（{container.ownerDisplayName ?? container.ownerName ?? '其他用户'}）及被分享的用户可登录</p>
         ) : login.ready ? (
-          <SshLoginTabs login={login} onOpenSetup={() => setConfigOpen(true)} />
+          <>
+            <SshLoginTabs login={login} onOpenSetup={() => setConfigOpen(true)} />
+            {sharedWithMe ? (
+              <p className="text-xs text-muted-foreground" data-testid="ssh-shared-host-key-note">
+                用你自己的 SSH 公钥登录。主机证书由所有者签发：分享之前做过一次性配置的话，请按配置说明重新配置一次，否则首次连接时 SSH 会询问主机指纹。
+              </p>
+            ) : null}
+          </>
         ) : (
           <p className="text-sm text-muted-foreground">{login.unavailable}</p>
         )}
@@ -231,20 +251,27 @@ function SshConfigDialog({
  * place, and `ssh -J` through each line for a client without it. `ready` once
  * there is a line and the container has an IP.
  */
-export function useSshLogin(container: ContainerDto, ownContainer: boolean) {
+/**
+ * `qualified`: the container is someone else's, shared with you, so it is
+ * reached as `<name>.<owner>` (the DTO already says so outside the
+ * administrator view).
+ */
+export function useSshLogin(container: ContainerDto, canLogin: boolean, qualified = false) {
   const authUser = useAuthStore((state) => state.user);
   const userId = authUser?.id ?? null;
   const query = useQuery({
     queryKey: queryKeys.sshClientConfig(userId ?? ''),
     queryFn: () => api.get<SshClientConfigDto>(`/users/${userId}/ssh-client-config`),
-    enabled: ownContainer && userId !== null,
+    enabled: canLogin && userId !== null,
     staleTime: 60_000,
   });
   const config = query.data;
   const lines = config?.lines ?? [];
   const username = authUser?.username ?? '';
   const loginUser = container.ssh.loginUser || 'root';
-  const hostName = container.ssh.hostName;
+  const hostName = qualified && container.viewer === 'admin' && container.ownerName && config
+    ? sshQualifiedContainerHostName(container.name, container.ownerName, config.hostSuffix)
+    : container.ssh.hostName;
   // The client config defaults to root, so only another login user needs naming.
   const target = loginUser === 'root' ? hostName : `${loginUser}@${hostName}`;
   const ready = Boolean(config?.knownHosts && lines.length > 0 && container.routedIp && authUser);

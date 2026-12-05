@@ -48,7 +48,10 @@ export async function usersPgFixture(
     append: vi.fn(async (_transaction: unknown, ...args: unknown[]) => audit.log(...args)),
   });
   const proxySnapshots = { notify: vi.fn().mockResolvedValue(undefined) };
-  const convergence = { reconcileUser: vi.fn().mockResolvedValue(undefined) };
+  const convergence = {
+    reconcileUser: vi.fn().mockResolvedValue(undefined),
+    reconcileSharedWith: vi.fn().mockResolvedValue(undefined),
+  };
   const sshKeys = new UserSshKeysService(
     fixture.database,
     transactions,
@@ -66,6 +69,7 @@ export async function usersPgFixture(
     audit as never,
     changes,
     sessions,
+    convergence as never,
   );
 
   const userRows = [];

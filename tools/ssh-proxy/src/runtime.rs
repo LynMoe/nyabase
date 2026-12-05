@@ -1,6 +1,6 @@
 use crate::config::ProxyConfig;
 use crate::history::{ChannelState, ConnectionHistory, HistoryLog};
-use crate::session::OwnedResolvedRoute;
+use crate::session::AuthorizedRoute;
 use crate::snapshot::RoutingSnapshot;
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use proxy_common::clock::now_ms;
@@ -109,7 +109,7 @@ impl ChildTaskPermit {
     /// Records the route this child bridges to, so snapshot revalidation can
     /// close this child alone when that route is revoked. Done before the
     /// caller's final authorization check, so no snapshot can slip between.
-    pub(crate) fn bind_route(&self, route: &OwnedResolvedRoute) {
+    pub(crate) fn bind_route(&self, route: &AuthorizedRoute) {
         if let Some(id) = self.id {
             lock(&self.connection.bridge_routes).insert(id, ConnectionRouteInfo::from(route));
         }
@@ -159,8 +159,8 @@ pub(crate) struct ConnectionRouteInfo {
     pub(crate) routed_ip: String,
 }
 
-impl From<&OwnedResolvedRoute> for ConnectionRouteInfo {
-    fn from(route: &OwnedResolvedRoute) -> Self {
+impl From<&AuthorizedRoute> for ConnectionRouteInfo {
+    fn from(route: &AuthorizedRoute) -> Self {
         Self {
             user_id: route.user_id.clone(),
             username: route.username.clone(),
@@ -177,12 +177,12 @@ impl From<&OwnedResolvedRoute> for ConnectionRouteInfo {
 impl ConnectionRouteInfo {
     pub(crate) fn still_authorized(&self, snapshot: &RoutingSnapshot) -> bool {
         snapshot
-            .resolve_owned_route_for_user_ip(&self.user_id, &self.routed_ip)
+            .resolve_route_for_user_ip(&self.user_id, &self.routed_ip)
             .is_ok_and(|current| self.matches(&current))
     }
 
     /// The container's name is a label: renaming it does not change who may reach what.
-    pub(crate) fn matches(&self, route: &OwnedResolvedRoute) -> bool {
+    pub(crate) fn matches(&self, route: &AuthorizedRoute) -> bool {
         self.user_id == route.user_id
             && self.username == route.username
             && self.server_id == route.server_id
@@ -651,7 +651,7 @@ impl ConnectionState {
         public_key: &PublicKey,
         user_id: &str,
         username: &str,
-        route: Option<&OwnedResolvedRoute>,
+        route: Option<&AuthorizedRoute>,
     ) {
         *lock(&self.login) = Some(login.to_string());
         *lock(&self.authenticated_public_key) = Some(public_key.clone());
@@ -667,7 +667,7 @@ impl ConnectionState {
 
     /// Updates the route shown in status reports; authorization of bridged
     /// routes is tracked per bridge (`ChildTaskPermit::bind_route`).
-    pub(crate) fn set_display_route(&self, route: &OwnedResolvedRoute) {
+    pub(crate) fn set_display_route(&self, route: &AuthorizedRoute) {
         *lock(&self.route) = Some(ConnectionRouteInfo::from(route));
     }
 

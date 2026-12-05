@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ContainerStatus, ServerStatus, UserStatus } from '../enums.js';
 import { visibleNameProblem } from '../display-name.js';
 import {
+  MAX_CONTAINER_SHARES,
   MAX_PLATFORM_ACTIVE_USERS,
   MAX_PLATFORM_IMAGES,
   MAX_PLATFORM_SERVERS,
@@ -63,6 +64,12 @@ export const zSshProxyContainerSnapshot = z.object({
   imageId: zId,
   name: zAscii(64),
   instanceName: zAscii(63),
+  /**
+   * Other users who may reach the container: active users it is shared with
+   * (each is in `users`). They address it as `<name>.<owner>[.<suffix>]` or by
+   * its routed IP. A proxy that predates sharing ignores the field.
+   */
+  sharedWith: z.array(zId).max(MAX_CONTAINER_SHARES),
 }).strict();
 
 export const zSshProxyInstanceRouteSnapshot = z.object({
@@ -213,11 +220,24 @@ export type SshProxyBackendMessage =
 
 // --- client configuration (ProxyJump) -------------------------------------------
 
-/** `work.nya`: how a container is addressed through the SSH proxy. */
+/** `work.nya`: how a container is addressed through the SSH proxy by its owner. */
 export function sshContainerHostName(containerName: string, hostSuffix: string): string {
   const name = containerName.trim().toLowerCase();
   const suffix = hostSuffix.trim().toLowerCase();
   return suffix ? `${name}.${suffix}` : name;
+}
+
+/**
+ * `work.alice.nya`: the container's name qualified by its owner's username,
+ * which addresses it for everyone who may reach it (the owner too), so the
+ * name of a container shared with you never collides with one of your own.
+ */
+export function sshQualifiedContainerHostName(
+  containerName: string,
+  ownerUsername: string,
+  hostSuffix: string,
+): string {
+  return sshContainerHostName(`${containerName.trim()}.${ownerUsername.trim()}`, hostSuffix);
 }
 
 /**
@@ -281,7 +301,7 @@ export function formatSshAgentSetupPrompt(input: {
     '',
     input.sshConfig,
     '',
-    `2. 把这几行加到 ~/.ssh/known_hosts；已有同一主机或 \`*.${input.hostSuffix}\` 的旧行就替换：`,
+    `2. 把这几行加到 ~/.ssh/known_hosts；已有同一主机，或以 \`${input.hostSuffix}\` 结尾的 \`@cert-authority\` 旧行就替换：`,
     '',
     input.knownHosts,
     '',
@@ -291,20 +311,26 @@ export function formatSshAgentSetupPrompt(input: {
 
 /**
  * `~/.ssh/known_hosts` lines: the proxy's own host key under every line's
- * address, and the user's host certificate authority for every container
- * name under the suffix.
+ * address, the user's host certificate authority for every container name
+ * under the suffix, and the authority of each owner who shared a container
+ * with the user for that owner's qualified names (`*.<owner>.<suffix>`).
  */
 export function formatSshKnownHosts(input: {
   endpoints: ReadonlyArray<{ host: string; port: number }>;
   hostSuffix: string;
   proxyHostKey: string;
   hostCertificateAuthority: string | null;
+  sharingOwners?: ReadonlyArray<{ username: string; hostCertificateAuthority: string }>;
 }): string {
   const keyOnly = (text: string) => text.trim().split(/\s+/).slice(0, 2).join(' ');
   const hosts = new Set(input.endpoints.map(({ host, port }) => (port === 22 ? host : `[${host}]:${port}`)));
   const lines = [...hosts].map((host) => `${host} ${keyOnly(input.proxyHostKey)}`);
   if (input.hostCertificateAuthority) {
     lines.push(`@cert-authority *.${input.hostSuffix} ${keyOnly(input.hostCertificateAuthority)}`);
+  }
+  for (const owner of input.sharingOwners ?? []) {
+    const pattern = sshQualifiedContainerHostName('*', owner.username, input.hostSuffix);
+    lines.push(`@cert-authority ${pattern} ${keyOnly(owner.hostCertificateAuthority)}`);
   }
   return lines.join('\n');
 }

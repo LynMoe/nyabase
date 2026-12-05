@@ -62,6 +62,30 @@ describePg('UsersService.deleteUserPermanently', () => {
     });
   });
 
+  it('drops the containers shared with the user and rewrites their keys', async () => {
+    await withPostgresTestDatabase(async (fixture) => {
+      const context = await usersPgFixture(fixture);
+      const { database } = fixture;
+      const serverId = await seedServer(database);
+      const owner = await seedUser(database, 'share-owner');
+      const containerId = await seedContainer(database, {
+        ownerId: owner,
+        serverId,
+        poolId: await seedPool(database, serverId),
+        imageId: await seedImage(database),
+      });
+      await database.insertInto('control.container_shares')
+        .values({ container_id: containerId, user_id: context.userId, created_by: owner })
+        .execute();
+
+      await context.users.deleteUserPermanently(testActor(context.actorId, Role.Admin), context.userId);
+
+      expect(await database.selectFrom('control.container_shares').select('user_id').execute()).toEqual([]);
+      expect(context.convergence.reconcileSharedWith).toHaveBeenCalledWith(context.userId, [containerId]);
+      expect(context.proxySnapshots.notify).toHaveBeenCalled();
+    });
+  });
+
   it('needs the user admin role, re-checked in the transaction', async () => {
     await withPostgresTestDatabase(async (fixture) => {
       const context = await usersPgFixture(fixture, { actorRole: Role.User });

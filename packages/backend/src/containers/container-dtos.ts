@@ -9,8 +9,12 @@ import {
   StoragePoolResizeFamily,
   parseContainerState,
   sshContainerHostName,
+  sshQualifiedContainerHostName,
+  type ActionAvailability,
   type ContainerAccessDto,
+  type ContainerAction,
   type ContainerDto,
+  type ContainerViewer,
   type VolumeAttachmentDto,
 } from '@nyabase/common';
 import { sql, type Kysely } from 'kysely';
@@ -61,6 +65,21 @@ function phase(value: string): ContainerPhase {
   return value as ContainerPhase;
 }
 
+const READ_ONLY: ActionAvailability = {
+  enabled: false,
+  reason: 'permission_denied',
+  message: 'Only the owner can change a shared container',
+};
+
+/** A user the container is shared with may only use the console (and view it). */
+function forViewer(
+  actions: Record<ContainerAction, ActionAvailability>,
+  viewer: ContainerViewer,
+): Record<ContainerAction, ActionAvailability> {
+  if (viewer !== 'shared') return actions;
+  return { ...actions, start: READ_ONLY, stop: READ_ONLY, restart: READ_ONLY, delete: READ_ONLY };
+}
+
 /** Turns container rows into DTOs, loading the servers, images, routes, pools and volumes they reference. */
 @Injectable()
 export class ContainerDtoAssembler {
@@ -81,6 +100,8 @@ export class ContainerDtoAssembler {
       .selectAll('attachment')
       .select([
         'volume.name as volume_name',
+        'volume.size_bytes as volume_size_bytes',
+        'volume.used_bytes as volume_used_bytes',
         'volume.shared_backend_id as shared_backend_id',
         sql<boolean>`coalesce(disk_pool.maintenance, disk_backend.maintenance, false)`.as('maintenance'),
       ])
@@ -91,7 +112,7 @@ export class ContainerDtoAssembler {
     const sharedVolumes = new Map<string, VolumeAttachmentDto[]>();
     for (const attachment of attachments) {
       const kind = attachment.shared_backend_id !== null ? 'shared' : 'local';
-      const dto = toAttachmentDto(attachment, attachment.volume_name, {
+      const dto = toAttachmentDto(attachment, {
         kind,
         maintenance: attachment.maintenance === true,
       });
@@ -201,19 +222,22 @@ export class ContainerDtoAssembler {
   private toContainerDto(
     context: DtoContext,
     row: ContainerRow,
+    viewer: ContainerViewer,
   ): ContainerDto {
     const server = context.servers.get(row.server_id);
     const image = context.images.get(row.image_id);
     const route = context.routes.get(row.id);
     const pool = context.pools.get(row.root_pool_id);
     const actualStatus = containerStatus(route?.runtimeStatus, row.power_intent as ContainerPowerIntent);
+    const owner = context.owners.get(row.owner_id);
+    const hostSuffix = this.config.get<string>('ssh.proxyHostSuffix') ?? '';
     return {
       id: row.id,
       serverId: row.server_id,
       serverName: server?.name ?? row.server_id,
       ownerId: row.owner_id,
-      ownerName: context.owners.get(row.owner_id)?.username,
-      ownerDisplayName: context.owners.get(row.owner_id)?.displayName,
+      ownerName: owner?.username,
+      ownerDisplayName: owner?.displayName,
       name: row.name,
       instanceName: route?.instanceName ?? row.instance_name,
       imageId: row.image_id,
@@ -251,35 +275,40 @@ export class ContainerDtoAssembler {
         status: route?.sshStatus ?? 'unknown',
         ready: route?.sshStatus === 'running' && actualStatus === ContainerStatus.Running,
         loginUser: image?.login_user ?? 'root',
-        hostName: sshContainerHostName(row.name, this.config.get<string>('ssh.proxyHostSuffix') ?? ''),
+        hostName: viewer === 'shared' && owner
+          ? sshQualifiedContainerHostName(row.name, owner.username, hostSuffix)
+          : sshContainerHostName(row.name, hostSuffix),
         observedAt: isoDate(route?.observedAt),
         lastError: route?.lastError ?? null,
       },
       volumes: context.localVolumes.get(row.id) ?? [],
       sharedVolumes: context.sharedVolumes.get(row.id) ?? [],
       access: context.access.get(`${row.owner_id}:${row.server_id}`) ?? { phase: 'none' },
+      viewer,
       needsAttention: row.needs_attention,
       failureCode: row.failure_code,
       failureReason: row.failure_reason,
       revision: row.revision,
       observedRevision: row.observed_revision,
-      actions: containerActionAvailability({
+      actions: forViewer(containerActionAvailability({
         phase: phase(row.lifecycle_phase),
         runtimeStatus: actualStatus,
         runtimeReady: server?.status === 'online',
         intentPending: context.pending.has(row.id),
         sshEnabled: true,
-      }),
+      }), viewer),
       createdAt: new Date(row.created_at).toISOString(),
       updatedAt: new Date(row.updated_at).toISOString(),
     };
   }
 
+  /** `viewer`: how the caller relates to every one of `rows`. */
   async toContainerDtos(
     rows: readonly ContainerRow[],
+    viewer: ContainerViewer,
   ): Promise<ContainerDto[]> {
     if (rows.length === 0) return [];
     const context = await this.loadContext(rows);
-    return rows.map((row) => this.toContainerDto(context, row));
+    return rows.map((row) => this.toContainerDto(context, row, viewer));
   }
 }

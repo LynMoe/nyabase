@@ -153,6 +153,18 @@ pub(crate) struct ProxyContainer {
     pub(crate) image_id: String,
     pub(crate) name: String,
     pub(crate) instance_name: String,
+    /// Active users the owner shared the container with: they reach it with
+    /// their own keys, as `<name>.<owner>` or by IP. Absent from a Backend
+    /// that predates sharing.
+    #[serde(default)]
+    pub(crate) shared_with: Vec<String>,
+}
+
+impl ProxyContainer {
+    /// Whether `user_id` may reach the container: its owner or a user it is shared with.
+    pub(crate) fn admits(&self, user_id: &str) -> bool {
+        self.owner_id == user_id || self.shared_with.iter().any(|id| id == user_id)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

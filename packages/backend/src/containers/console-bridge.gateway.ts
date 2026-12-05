@@ -71,6 +71,7 @@ interface ConsoleConnection {
   readonly socket: WebSocket;
   readonly userId: string;
   readonly browserSessionId: string;
+  readonly containerId: string;
   /** Epoch ms; 0 until the first authorization. */
   deadline: number;
   deadlineTimer: NodeJS.Timeout | null;
@@ -306,15 +307,20 @@ export class ConsoleBridgeGateway implements OnModuleInit, OnModuleDestroy {
       if (socket.readyState === WebSocket.CLOSED) resolve();
       else socket.once('close', () => resolve());
     });
-    // Registered before the session row is read: a logout committing after
-    // that read reaches this console through the listener.
-    const connection = this.register(socket, credential);
+    // Registered before the session and share rows are read: a logout or an
+    // unshare committing after those reads reaches this console through the
+    // listener or `closeForContainer`.
+    const connection = this.register(socket, credential, session.containerId);
     frames.onAuth((token) => this.reauthenticate(connection, token));
     let physical: IncusExecWebSocketSession | undefined;
     try {
       // A revocation between session creation and registration was missed by
       // the listener; the generation recorded at creation catches it.
-      if (this.sessions.isRevoked(session) || !(await this.authorize(connection, credential))) {
+      if (
+        this.sessions.isRevoked(session)
+        || !(await this.sessions.stillPermitted(session))
+        || !(await this.authorize(connection, credential))
+      ) {
         this.closeRevoked(socket);
         return;
       }
@@ -337,11 +343,12 @@ export class ConsoleBridgeGateway implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private register(socket: WebSocket, credential: AccessCredential): ConsoleConnection {
+  private register(socket: WebSocket, credential: AccessCredential, containerId: string): ConsoleConnection {
     const connection: ConsoleConnection = {
       socket,
       userId: credential.user.id,
       browserSessionId: credential.sessionId,
+      containerId,
       deadline: 0,
       deadlineTimer: null,
       promptTimer: null,
@@ -359,6 +366,13 @@ export class ConsoleBridgeGateway implements OnModuleInit, OnModuleDestroy {
     if (!connections) return;
     connections.delete(connection);
     if (connections.size === 0) this.openByUser.delete(connection.userId);
+  }
+
+  /** The user lost access to the container (it was unshared): close their consoles in it. */
+  closeForContainer(userId: string, containerId: string): void {
+    for (const connection of this.openByUser.get(userId) ?? []) {
+      if (connection.containerId === containerId) this.closeRevoked(connection.socket);
+    }
   }
 
   /** `sessionId` undefined: every session of the user was revoked. */

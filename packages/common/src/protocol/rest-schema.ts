@@ -477,10 +477,18 @@ export const zListVolumesQuery = z.object({
   serverId: zResourceIdentity.optional(),
 }).strict().superRefine(onlyWithScopeAll('serverId'));
 
+/** Containers add `shared`: those others shared with the caller (never in `mine`, what the caller owns). */
+export const zContainerListScope = z.enum(['mine', 'shared', 'all']).default('mine');
+
 export const zListContainersQuery = z.object({
-  scope: zListScope,
+  scope: zContainerListScope,
   serverId: zResourceIdentity.optional(),
 });
+
+/** Search the active users by username or display name, to share a container with one. */
+export const zUserDirectoryQuery = z.object({
+  q: z.string().trim().min(1).max(64),
+}).strict();
 
 /**
  * Kernel pseudo-filesystems a tenant-writable volume must never shadow: a
@@ -781,6 +789,7 @@ export type GrantDataDisk = z.infer<typeof zGrantDataDisk>;
 export type PutSharedBackendGrantRequest = z.infer<typeof zPutSharedBackendGrantRequest>;
 export type IntentListQuery = z.infer<typeof zIntentListQuery>;
 export type ListScope = z.infer<typeof zListScope>;
+export type ContainerListScope = z.infer<typeof zContainerListScope>;
 export type RetryIntentRequest = z.infer<typeof zRetryIntentRequest>;
 export type NodeMetricsHealth = z.infer<typeof zNodeMetricsHealth>;
 export type PreflightReport = z.infer<typeof zPreflightReport>;

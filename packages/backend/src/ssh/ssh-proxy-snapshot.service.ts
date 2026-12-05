@@ -6,6 +6,7 @@ import {
   ContainerStatus,
   ServerStatus,
   UserStatus,
+  MAX_CONTAINER_SHARES,
   MAX_SSH_PROXY_SNAPSHOT_BYTES,
   PROXY_SNAPSHOT_MAX_CLOCK_SKEW_MS,
   zSshProxySnapshot,
@@ -29,6 +30,36 @@ function normalizeRouteRuntimeStatus(value: string | null | undefined): Containe
   if (normalized === 'frozen') return ContainerStatus.Frozen;
   if (normalized === 'error') return ContainerStatus.Error;
   return ContainerStatus.Unknown;
+}
+
+/**
+ * Who else may reach each container: the active users it is shared with, by
+ * container. It runs on the owner's grant, so the owner's coverage is what
+ * admits it to the snapshot; theirs is not asked. At most
+ * `MAX_CONTAINER_SHARES` each (the sharing service keeps to it): a row past
+ * it must not fail the whole snapshot, and with it every route.
+ */
+function activeSharees(
+  shares: readonly { container_id: string; user_id: string }[],
+  activeUserIds: ReadonlySet<string>,
+): Map<string, string[]> {
+  const sharees = new Map<string, string[]>();
+  for (const share of shares) {
+    if (!activeUserIds.has(share.user_id)) continue;
+    const list = sharees.get(share.container_id) ?? [];
+    if (list.length < MAX_CONTAINER_SHARES) list.push(share.user_id);
+    sharees.set(share.container_id, list);
+  }
+  return sharees;
+}
+
+/** The snapshot's size in the frame that carries it; past the limit nothing is sent. */
+function encodedSnapshotBytes(snapshot: SshProxySnapshot): number {
+  const bytes = Buffer.byteLength(JSON.stringify({ ts: Number.MAX_SAFE_INTEGER, kind: 'snapshot', payload: snapshot }));
+  if (bytes > MAX_SSH_PROXY_SNAPSHOT_BYTES) {
+    throw new Error(`SSH proxy snapshot is ${bytes} bytes, over the ${MAX_SSH_PROXY_SNAPSHOT_BYTES} byte limit`);
+  }
+  return bytes;
 }
 
 function groupKeysByUser(rows: readonly { user_id: string; key_text: string }[]): Map<string, string[]> {
@@ -90,7 +121,7 @@ export class SshProxySnapshotService {
         .where('status', '=', UserStatus.Active)
         .execute();
       const userIds = users.map((user) => user.id);
-      const [publicKeys, servers, images, containers, routes, access] =
+      const [publicKeys, servers, images, containers, routes, access, shares] =
         await Promise.all([
           userIds.length === 0
             ? Promise.resolve([])
@@ -107,6 +138,8 @@ export class SshProxySnapshotService {
           this.containers.list({}, transaction),
           this.containers.listRoutes({}, transaction),
           loadServerAccessKeys(transaction),
+          transaction.selectFrom('control.container_shares')
+            .select(['container_id', 'user_id']).orderBy('user_id').execute(),
         ]);
       const publicKeysByUser = groupKeysByUser(publicKeys);
       const serverById = new Map(servers.map((server) => [server.id, server]));
@@ -153,11 +186,15 @@ export class SshProxySnapshotService {
       // and target anyway, and leaving the rest out keeps the snapshot far from
       // its size cap as users and stopped containers accumulate.
       const routedContainers = safeRoutes.map((route) => visibleContainers.get(route.containerId)!);
-      const routedOwners = new Set(routedContainers.map((container) => container.owner_id));
+      const sharedWith = activeSharees(shares, new Set(userIds));
+      const routedUsers = new Set(routedContainers.flatMap((container) => [
+        container.owner_id,
+        ...(sharedWith.get(container.id) ?? []),
+      ]));
       const routedServers = new Set(routedContainers.map((container) => container.server_id));
       const routedImages = new Set(routedContainers.map((container) => container.image_id));
       const userRows: SshProxySnapshot['users'] = users
-        .filter((user) => routedOwners.has(user.id))
+        .filter((user) => routedUsers.has(user.id))
         .map((user) => ({
           id: user.id,
           username: user.username,
@@ -194,22 +231,14 @@ export class SshProxySnapshotService {
           imageId: container.image_id,
           name: container.name,
           instanceName: container.instance_name!,
+          sharedWith: sharedWith.get(container.id) ?? [],
         })),
         routes: safeRoutes.map((route) => this.routeSnapshot(
           route,
           normalizeRouteRuntimeStatus(route.runtimeStatus),
         )),
       });
-      const encodedBytes = Buffer.byteLength(JSON.stringify({
-        ts: Number.MAX_SAFE_INTEGER,
-        kind: 'snapshot',
-        payload: snapshot,
-      }));
-      if (encodedBytes > MAX_SSH_PROXY_SNAPSHOT_BYTES) {
-        throw new Error(
-          `SSH proxy snapshot is ${encodedBytes} bytes, over the ${MAX_SSH_PROXY_SNAPSHOT_BYTES} byte limit`,
-        );
-      }
+      const encodedBytes = encodedSnapshotBytes(snapshot);
       this.generation = nextGeneration;
       this.summary = {
         generation: nextGeneration,

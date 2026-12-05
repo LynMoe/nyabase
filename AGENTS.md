@@ -38,7 +38,7 @@ Vite 通过 alias 将 `@nyabase/common` 指向 `src/index.ts`，但 `index.ts` �
   只有真实用户才能做的事用 `requireUserId(actor)`。
 - 角色不会隐式放宽对所属资源的访问：容器、本地卷、共享卷（以及 intents 的详情 / 重试）默认只按所有者规则（自己的 → `owner`，含授权 / 配额检查，不论角色；别人的 → 404），
   `?scope=all`（所有读写路由都认，管理后台发送）才是显式管理员覆盖：需要该路由对应的角色（容器、卷都是 user_admin，否则 403），走管理员规则（无用户授权限制，自己的资源也一样）。
-- 列表默认 `?scope=mine`；`?scope=all` 需要对应最低角色（`assertListScope(actor, scope, minimum)`，否则 403），管理员专属过滤参数只在 `scope=all` 下可用：查询 schema 用 common 的 `onlyWithScopeAll(...)` refinement，`scope=mine` 带上即 400（卷列表的 `serverId`、`/performance/*` 的 `userId`），service 的 mine 路径也不读它们。
+- 列表默认 `?scope=mine`（容器列表另有 `?scope=shared`：分享给我的）；`?scope=all` 需要对应最低角色（`assertListScope(actor, scope, minimum)`，否则 403），管理员专属过滤参数只在 `scope=all` 下可用：查询 schema 用 common 的 `onlyWithScopeAll(...)` refinement，`scope=mine` 带上即 400（卷列表的 `serverId`、`/performance/*` 的 `userId`），service 的 mine 路径也不读它们。
   DTO 形状不同的详情（servers、images、shared-backends）同样用 `?scope=all` 取管理员视图。
   servers（列表与详情）、服务器存储池、shared-backends（列表）的 `scope=all` user_admin 也能读（发授权、看容器所在服务器），
   但对非 admin 只返回用户形状的 DTO（不含设置）；images 与 shared-backends 详情的 `scope=all` 仅 admin。
@@ -148,6 +148,38 @@ Vite 通过 alias 将 `@nyabase/common` 指向 `src/index.ts`，但 `index.ts` �
   复核时的其他错误（DB 抖动）保留当前截止时间、按退避重试同一 token。socket 从建立起只有一个消息分发器（`console-bridge.gateway.ts` 的 `ConsoleFrameDispatcher`），
   exec 打开前到达的 `auth` 照常复核，输入 / resize 有界暂存（超出先发 `CONSOLE_INPUT_OVERFLOW` 错误帧再 1009 关闭，前端按错误码 / 关闭码显示原因）后按序转发。
   控制台先按会话登记再读会话行，所以与并发登出不会互相错过。
+
+## 容器分享（`container-shares/`，000016）
+
+- `control.container_shares` 每个（容器, 用户）一行，每容器 ≤ `MAX_CONTAINER_SHARES`（16），没有到期。所有者（或 user_admin `scope=all`）在容器的「分享」tab 增删（`PUT` / `DELETE /containers/:id/shares/:userId`，幂等）；被分享者能读列表、删自己（退出分享）。不能分享给所有者或非 active 用户。
+  选人用 `GET /user-directory?q=`：任何登录用户可用，只按用户名 / 显示名模糊匹配 active 用户，只回 id、用户名、显示名，最多 20 条。
+- 访问规则：`assertCanAccess(actor, row, scope, use)` 的 use 是 `view | enter | manage`，`row.shared_with` 含 actor 时得到 `'shared'`。
+  - 被分享者可以 view（详情、挂载、统计、维护、用量）和 enter（控制台、修复 SSH）。
+  - manage（电源、删除、改名、限额、系统盘、GPU、改分享列表）返回 403 `PERMISSION_DENIED`。
+  - 其他人仍然 404；`scope=all` 照旧只认角色。
+  - 「只读」指平台上的设置；容器里被分享者是 root，能读写其中的全部数据，包括平台自动挂进所有者每个容器的数据盘与共享存储（界面上明说）。
+  - 分享不授予资源：准入、到期、宽限都按所有者的授权（`enforceInTransaction` 对 owner / shared 都解析所有者的授权）。
+  - 操作记录（intents）只给所有者。
+  - `ContainerDto.viewer`（`owner | shared | admin`）告诉前端隐藏哪些控件；`GET /containers?scope=shared` 列出分享给我的容器。
+- 分享关系只在 `container-shares/` 里写；各模块读它都走 `platform/persistence-pg/container-shares.ts`（`SHARED_WITH`、`containersSharedWith`、`isSharedWith`）。
+- 写操作用 read committed + 容器行锁，锁后另起语句读分享行：read committed 下 `FOR UPDATE` 语句里的子查询用的是等锁前的快照。只有 active 的容器能新增分享（409 `INSTANCE_BUSY`）：创建中的容器写入的是它此前读到的公钥，收不到公钥同步。
+  - 同一事务里排 `sync_user_ssh_keys` intent（删除分享是撤销，带 `despiteAttention: true`，被搁置的容器也执行）。guest 的 authorized_keys 托管块（`composeAuthorizedKeys`）先放所有者的公钥，再放每个 active 被分享者的公钥，各自在一行 `# shared with <用户名>` 之下，每把公钥只出现一次。
+  - 提交后使 SSH 代理快照失效。删除分享时，提交后关闭该用户在这个容器上的控制台（`ConsoleBridgeGateway.closeForContainer`）。控制台先登记、再复核分享（`ConsoleSessionService.stillPermitted`）。
+  - 用户改公钥、被停用 / 启用、被永久删除（同时删掉他的分享行）时，都重排受影响容器的公钥同步（`ContainerSshConvergenceService.reconcileUser` / `reconcileSharedWith`）。
+- SSH 代理：
+  - 快照里的容器带 `sharedWith`，只含 active 用户。旧 Backend 不发这个字段，代理用 `#[serde(default)]` 兼容。被分享者及其公钥进 `users`。
+  - `direct-tcpip` 目标规则：
+    - 裸名 `<名>[.<后缀>]` 只在自己的容器里解析（先剥后缀）。
+    - `<名>.<所有者用户名>[.<后缀>]` 在该所有者的容器里解析，所有者自己也可以这样写。
+    - IP 目标也认被分享的容器。
+  - `still_authorized` 走同一规则，所以删除分享会断开已有的桥接。
+  - 被分享者看到的 `ContainerSshDto.hostName` 是限定名。
+  - 主机证书的 principals 加上 `<名>.<所有者>[.<后缀>]`。`ssh-client-config` 的 known_hosts 给每个分享了容器给该用户的 active 所有者加一行 `@cert-authority *.<所有者>.<后缀> <所有者的 CA>`；一次性配置之后才收到的分享不在本机 known_hosts 里，OpenSSH 回退到普通主机密钥（首次连接确认指纹），重新配置即可。
+- SSH 历史：`scope=mine` 加上自己拥有的 `containerId`，可以看到所有人到这个容器的连接（`ssh/ssh-session-visibility.ts`）。
+  - 别人的连接只显示与你的容器有关的部分：目标、字节、通道数、通道明细只算到你容器的通道；固定路由（以及点出它的登录名，换成用户名）只在是你的容器时显示；`rejectedRequests` 不显示。
+  - 别人的连接只有碰过你的容器才能看详情。按容器统计时按通道计。
+  - 被分享者只看到自己的连接。
+- 用量：`/performance/usage` 与 `/performance/series` 带 `containerId` 时也接受被分享的容器；`GET /servers/:id/gpus?containerId=`（scope=mine）给所有者与被分享者列出该容器持有的卡（卡名用）。按容器所在的服务器取数，不要求查看者在那台服务器上有授权。
 
 ## 数据盘与共享盘（单例卷，`volumes/`，000012）
 

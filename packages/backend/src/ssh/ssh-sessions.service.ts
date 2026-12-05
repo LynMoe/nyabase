@@ -17,6 +17,12 @@ import {
 import { assertListScope, requireUserId, type Actor } from '../iam/actor.js';
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
+import {
+  connectionColumns,
+  ownedBy,
+  projectForeign,
+  type ForeignUsage,
+} from './ssh-session-visibility.js';
 
 const DEFAULT_PAGE_SIZE = 50;
 const TOP_ENTRIES = 10;
@@ -52,6 +58,10 @@ interface ConnectionRow {
   channels_rejected: string;
   rejected_requests: Record<string, number>;
   targets: SshSessionRouteDto[] | null;
+  /** Only for someone else's connection (see `connectionColumns`). */
+  foreign_usage?: ForeignUsage | null;
+  pinned_owned?: boolean;
+  touches_viewer?: boolean;
 }
 
 interface ChannelRow {
@@ -82,24 +92,6 @@ interface Usage {
 
 const num = (value: string | number | null | undefined) => Number(value ?? 0);
 const iso = (value: Date | null) => (value === null ? null : value.toISOString());
-
-/** Distinct containers a connection opened channels to, oldest first. */
-const TARGETS = sql<SshSessionRouteDto[]>`(
-  SELECT jsonb_agg(jsonb_build_object(
-    'serverId', t.server_id, 'serverSlug', t.server_slug,
-    'containerId', t.container_id, 'containerName', t.container_name
-  ) ORDER BY t.channel_seq)
-  FROM (
-    SELECT DISTINCT ON (ch.container_id)
-      ch.container_id, ch.container_name, ch.server_id, ch.server_slug, ch.channel_seq
-    FROM interaction.ssh_proxy_channels ch
-    WHERE ch.proxy_instance = c.proxy_instance
-      AND ch.connection_seq = c.connection_seq
-      AND ch.result = 'opened'
-      AND ch.container_id IS NOT NULL
-    ORDER BY ch.container_id, ch.channel_seq
-  ) t
-)`;
 
 /** The connection (alias `c`) opened or tried a channel to `column = id`, or is pinned to it. */
 function reaches(kind: 'server' | 'container', id: string): RawBuilder<unknown> {
@@ -193,6 +185,8 @@ function channelDto(row: ChannelRow): SshSessionChannelDto {
 interface StatsFilter {
   userId: string | undefined;
   containerId: string | undefined;
+  /** The owner viewing their container's history: refused requests of others' connections are not theirs. */
+  viewer: string | undefined;
   since: Date;
   /** `since` as a UTC date, for daily usage rows. */
   sinceDay: string;
@@ -223,7 +217,9 @@ function detailWindow(filter: StatsFilter): RawBuilder<unknown> {
 
 /**
  * Reads the SSH connection history. By default (`scope=mine`) a user sees
- * the connections they made, which only ever reach their own containers;
+ * the connections they made; with `containerId` of a container they own, its
+ * history: everyone's connections to it, those of the users it is shared
+ * with reduced to what concerns the owner (`ssh-session-visibility.ts`).
  * `scope=all` is the user admin view of everyone's.
  */
 @Injectable()
@@ -236,8 +232,10 @@ export class SshSessionsService {
   async list(actor: Actor, query: SshSessionListQuery): Promise<CursorPaginatedResponse<SshSessionDto>> {
     assertListScope(actor, query.scope, Role.UserAdmin);
     const conditions: RawBuilder<unknown>[] = [];
-    const userId = query.scope === 'mine' ? requireUserId(actor) : query.userId;
-    if (userId) conditions.push(sql`c.user_id = ${userId}`);
+    const viewer = query.scope === 'mine' ? requireUserId(actor) : null;
+    const containerView = viewer !== null && await this.ownsContainer(viewer, query.containerId);
+    const userId = viewer ?? query.userId;
+    if (userId && !containerView) conditions.push(sql`c.user_id = ${userId}`);
     if (query.serverId) conditions.push(reaches('server', query.serverId));
     if (query.containerId) conditions.push(reaches('container', query.containerId));
     if (query.peerIp) conditions.push(sql`c.peer_ip = ${query.peerIp}`);
@@ -251,7 +249,7 @@ export class SshSessionsService {
     }
     const limit = query.limit ?? DEFAULT_PAGE_SIZE;
     const result = await sql<ConnectionRow>`
-      SELECT c.*, u.display_name, ${TARGETS} AS targets
+      SELECT ${connectionColumns(viewer)}
       FROM interaction.ssh_proxy_connections c
       LEFT JOIN iam.users u ON u.id = c.user_id
       WHERE ${where(conditions)}
@@ -260,7 +258,7 @@ export class SshSessionsService {
     `.execute(this.database);
     const rows = result.rows.slice(0, limit);
     return {
-      items: rows.map(toDto),
+      items: rows.map((row) => toDto(projectForeign(row))),
       nextCursor: result.rows.length > limit ? encodeCursor(rows[rows.length - 1]!) : null,
     };
   }
@@ -269,27 +267,31 @@ export class SshSessionsService {
     const scope = zListScope.parse(scopeParam);
     assertListScope(actor, scope, Role.UserAdmin);
     if (!zUuid.safeParse(id).success) throw new NotFoundException('SSH session not found');
+    const viewer = scope === 'mine' ? requireUserId(actor) : null;
     const result = await sql<ConnectionRow>`
-      SELECT c.*, u.display_name, ${TARGETS} AS targets
+      SELECT ${connectionColumns(viewer)}
       FROM interaction.ssh_proxy_connections c
       LEFT JOIN iam.users u ON u.id = c.user_id
       WHERE c.id = ${id}
     `.execute(this.database);
     const row = result.rows[0];
-    // Someone else's connection is reported as absent, not forbidden.
-    if (!row || (scope === 'mine' && row.user_id !== requireUserId(actor))) {
+    const foreign = viewer !== null && row !== undefined && row.user_id !== viewer;
+    // A connection that never touched your containers is reported as absent, not forbidden.
+    if (!row || (foreign && row.touches_viewer !== true)) {
       throw new NotFoundException('SSH session not found');
     }
     const channels = await sql<ChannelRow>`
-      SELECT * FROM interaction.ssh_proxy_channels
+      SELECT * FROM interaction.ssh_proxy_channels ch
       WHERE proxy_instance = ${row.proxy_instance} AND connection_seq = ${row.connection_seq}
+        ${foreign ? sql`AND ch.container_id IN ${ownedBy(viewer)}` : sql``}
       ORDER BY channel_seq
     `.execute(this.database);
     const recordedRejections = channels.rows.filter((channel) => channel.result !== 'opened').length;
     return {
-      ...toDto(row),
+      ...toDto(projectForeign(row)),
       channels: channels.rows.map(channelDto),
-      unrecordedRejectedChannels: Math.max(0, num(row.channels_rejected) - recordedRejections),
+      // Unrecorded refusals have no container: they are not the viewer's to see.
+      unrecordedRejectedChannels: foreign ? 0 : Math.max(0, num(row.channels_rejected) - recordedRejections),
     };
   }
 
@@ -297,9 +299,12 @@ export class SshSessionsService {
     assertListScope(actor, query.scope, Role.UserAdmin);
     const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
     const since = new Date(today - (query.days - 1) * DAY_MS);
+    const viewer = query.scope === 'mine' ? requireUserId(actor) : undefined;
+    const containerView = viewer !== undefined && await this.ownsContainer(viewer, query.containerId);
     const filter: StatsFilter = {
-      userId: query.scope === 'mine' ? requireUserId(actor) : query.userId,
+      userId: containerView ? undefined : viewer ?? query.userId,
       containerId: query.containerId,
+      viewer: containerView ? viewer : undefined,
       since,
       sinceDay: since.toISOString().slice(0, 10),
     };
@@ -425,8 +430,28 @@ export class SshSessionsService {
     }));
   }
 
-  /** Every user who connected in the window, most traffic first. */
+  /**
+   * Every user who connected in the window, most traffic first. With a
+   * container filter: their channels to it and those channels' bytes (a
+   * connection's own totals include its other containers).
+   */
   private async userUsage(filter: StatsFilter): Promise<SshSessionStatsDto['topUsers']> {
+    const detail = filter.containerId
+      ? sql`
+        SELECT c.user_id, c.username, count(DISTINCT (ch.proxy_instance, ch.connection_seq)) AS connections,
+          sum(ch.bytes_from_client + ch.bytes_to_client) AS bytes
+        FROM interaction.ssh_proxy_channels ch
+        JOIN interaction.ssh_proxy_connections c
+          ON c.proxy_instance = ch.proxy_instance AND c.connection_seq = ch.connection_seq
+        WHERE ch.result = 'opened' AND ch.opened_at >= ${filter.since}
+          AND ${userOf(filter, 'c')} AND ${containerOf(filter, 'ch')}
+        GROUP BY 1, 2`
+      : sql`
+        SELECT c.user_id, c.username, count(*) AS connections,
+          sum(c.bytes_from_client + c.bytes_to_client) AS bytes
+        FROM interaction.ssh_proxy_connections c
+        WHERE ${detailWindow(filter)}
+        GROUP BY 1, 2`;
     const result = await sql<{
       user_id: string;
       username: string;
@@ -437,11 +462,7 @@ export class SshSessionsService {
       SELECT usage.user_id, max(usage.username) AS username, max(u.display_name) AS display_name,
         sum(usage.connections) AS connections, sum(usage.bytes) AS bytes
       FROM (
-        SELECT c.user_id, c.username, count(*) AS connections,
-          sum(c.bytes_from_client + c.bytes_to_client) AS bytes
-        FROM interaction.ssh_proxy_connections c
-        WHERE ${detailWindow(filter)}
-        GROUP BY 1, 2
+        ${detail}
         UNION ALL
         SELECT d.user_id, d.username, d.connections, d.bytes_from_client + d.bytes_to_client
         FROM interaction.ssh_proxy_daily_usage d
@@ -471,16 +492,28 @@ export class SshSessionsService {
       WHERE c.close_reason IS NOT NULL AND ${detailWindow(filter)}
       GROUP BY 1
     `.execute(this.database);
+    // Refused requests concern a connection, not a container: only the viewer's own.
     const rejected = await sql<{ kind: string; count: string }>`
       SELECT r.key AS kind, sum(r.value::bigint) AS count
       FROM interaction.ssh_proxy_connections c, jsonb_each_text(c.rejected_requests) r
-      WHERE ${detailWindow(filter)}
+      WHERE ${detailWindow(filter)} ${filter.viewer ? sql`AND c.user_id = ${filter.viewer}` : sql``}
       GROUP BY 1
     `.execute(this.database);
     return {
       closeReasons: Object.fromEntries(closeReasons.rows.map((row) => [row.reason, num(row.count)])),
       rejectedRequests: Object.fromEntries(rejected.rows.map((row) => [row.kind, num(row.count)])),
     };
+  }
+
+  /** Whether `containerId` (when given) is a container `userId` owns: its history is theirs. */
+  private async ownsContainer(userId: string, containerId: string | undefined): Promise<boolean> {
+    if (!containerId) return false;
+    const owned = await this.database.selectFrom('control.containers')
+      .select('id')
+      .where('id', '=', containerId)
+      .where('owner_id', '=', userId)
+      .executeTakeFirst();
+    return owned !== undefined;
   }
 
   /** Unauthenticated connections over the last `hours`, for admins. */

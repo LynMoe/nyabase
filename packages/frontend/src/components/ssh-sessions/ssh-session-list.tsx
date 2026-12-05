@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 import type { CursorPaginatedResponse, ListScope, SshSessionDto } from '@nyabase/common';
 import { api } from '../../lib/api.js';
+import { useAuthStore } from '../../store/auth.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { queryPollInterval } from '../../lib/query-lifecycle.js';
 import {
@@ -35,7 +36,9 @@ type StateFilter = (typeof STATES)[number]['value'];
 
 /**
  * Connection history through the SSH proxy: one row per connection, each
- * with the containers it reached; a row opens the channel details.
+ * with the containers it reached; a row opens the channel details. The user
+ * column appears whenever a row is someone else's (an owner's container
+ * history holds the connections of the users it is shared with).
  */
 export function SshSessionList({
   scope,
@@ -58,6 +61,7 @@ export function SshSessionList({
   const [peerIp, setPeerIp] = useState('');
   const [pageSize, setPageSize] = useState<number>(defaultPageSize);
   const [selected, setSelected] = useState<string | null>(null);
+  const me = useAuthStore((state) => state.user?.id);
   const filters: SshSessionFilters = {
     containerId,
     state: state === 'any' ? undefined : state,
@@ -104,7 +108,12 @@ export function SshSessionList({
             </div>
           ) : (
             <div className={turning ? 'opacity-60 transition-opacity' : undefined} aria-busy={turning}>
-              <SshSessionTable items={data.items} scope={scope} showUser={showUser} onSelect={setSelected} />
+              <SshSessionTable
+                items={data.items}
+                scope={scope}
+                showUser={showUser || data.items.some((item) => item.userId !== me)}
+                onSelect={setSelected}
+              />
             </div>
           )}
         </QueryView>

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { IntentKind, IntentResourceType, sshContainerHostName } from '@nyabase/common';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 import {
   IncusError,
   requestAndWait,
@@ -11,8 +11,9 @@ import {
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
 import { retryPgTransaction } from '../platform/persistence-pg/transaction.js';
+import { containersSharedWith } from '../platform/persistence-pg/container-shares.js';
 import { executeWithPostCommit } from '../platform/post-commit.js';
-import { IntentRepository } from '../reconcile/intent.repository.js';
+import { DESPITE_ATTENTION_FIELD, IntentRepository } from '../reconcile/intent.repository.js';
 import { isNotFound } from './container-instance-ops.js';
 import type { ContainerRow, SshFileObservation } from './container-reconcile.store.js';
 import { isRecord } from '../platform/domain-utils.js';
@@ -435,11 +436,18 @@ export type HostCertificateOutcome =
   | 'not_included'
   | 'reload_failed';
 
-/** `work.nya` and `work`: the names a user connects to the container by. */
-export function hostCertificatePrincipals(containerName: string, hostSuffix: string): string[] {
-  const name = containerName.toLowerCase();
-  const qualified = sshContainerHostName(containerName, hostSuffix);
-  return qualified === name ? [name] : [qualified, name];
+/**
+ * `work.nya` and `work` (the owner's names for it), `work.alice.nya` and
+ * `work.alice` (everyone's, the owner's too): the names users connect to the
+ * container by. Only the owner's known_hosts trusts the owner's CA, so users
+ * it is shared with fall back to trust-on-first-use.
+ */
+export function hostCertificatePrincipals(containerName: string, ownerUsername: string, hostSuffix: string): string[] {
+  const names = [containerName, `${containerName}.${ownerUsername}`].flatMap((name) => [
+    sshContainerHostName(name, hostSuffix),
+    name.toLowerCase(),
+  ]);
+  return [...new Set(names)];
 }
 
 /**
@@ -483,7 +491,7 @@ export async function reconcileHostCertificate(
 
 // --- key convergence (queue a container.update so keys are rewritten) ---------
 
-type SshSyncOperation = 'sync_user_ssh_keys' | 'repair_ssh' | 'sync_host_certificate';
+export type SshSyncOperation = 'sync_user_ssh_keys' | 'repair_ssh' | 'sync_host_certificate';
 
 @Injectable()
 export class ContainerSshConvergenceService {
@@ -494,14 +502,34 @@ export class ContainerSshConvergenceService {
     private readonly intents: IntentRepository,
   ) {}
 
+  /** The user's keys changed: rewrite them in their containers and in those shared with them. */
   async reconcileUser(userId: string): Promise<void> {
     const containers = await this.database.selectFrom('control.containers')
       .select(['id'])
-      .where('owner_id', '=', userId)
       .where('lifecycle_phase', '=', 'active')
+      .where((where) => where.or([
+        where('owner_id', '=', userId),
+        where('id', 'in', containersSharedWith(this.database, userId)),
+      ]))
       .execute();
     for (const container of containers) {
       await this.enqueueContainerSshSync(container.id, 'sync_user_ssh_keys');
+    }
+  }
+
+  /**
+   * Only an active user's keys go into containers shared with them: after the
+   * user is disabled, enabled again or deleted, rewrite those containers.
+   * `containerIds`: the ones to rewrite, when the shares are already gone.
+   */
+  async reconcileSharedWith(userId: string, containerIds?: readonly string[]): Promise<void> {
+    const containers = containerIds ?? (await this.database.selectFrom('control.containers')
+      .select(['id'])
+      .where('lifecycle_phase', '=', 'active')
+      .where('id', 'in', containersSharedWith(this.database, userId))
+      .execute()).map((container) => container.id);
+    for (const containerId of containers) {
+      await this.enqueueContainerSshSync(containerId, 'sync_user_ssh_keys');
     }
   }
 
@@ -550,47 +578,57 @@ export class ContainerSshConvergenceService {
     containerId: string,
     operation: SshSyncOperation,
   ): Promise<boolean> {
-    const result = await retryPgTransaction(async () => {
+    const queued = await retryPgTransaction(async () => {
       return executeWithPostCommit(
         this.database.transaction().setIsolationLevel('serializable'),
-        async (transaction) => {
-          const container = await transaction.selectFrom('control.containers')
-            .select(['id', 'server_id', 'revision', 'lifecycle_phase'])
-            .where('id', '=', containerId)
-            .forUpdate()
-            .executeTakeFirst();
-          if (!container || container.lifecycle_phase !== 'active') {
-            return null;
-          }
-          const revision = Number(container.revision) + 1;
-          const updated = await transaction.updateTable('control.containers')
-            .set({ revision })
-            .where('id', '=', containerId)
-            .where('revision', '=', container.revision)
-            .returning(['id', 'server_id', 'revision'])
-            .executeTakeFirst();
-          if (!updated) {
-            throw new Error('CONTAINER_REVISION_CONFLICT');
-          }
-          const intent = await this.intents.createPending({
-            kind: IntentKind.ContainerUpdate,
-            resourceType: IntentResourceType.Container,
-            resourceId: containerId,
-            serverId: updated.server_id,
-            targetRevision: updated.revision,
-            request: { operation },
-          }, transaction);
-          return {
-            containerId,
-            serverId: updated.server_id,
-            intentId: intent.id,
-          };
-        });
+        (transaction) => this.enqueueInTransaction(transaction, containerId, operation, null),
+      );
     }, { maxAttempts: 5, retryBaseDelayMs: 5 });
+    return queued;
+  }
 
-    if (!result) {
+  /**
+   * `enqueueContainerSshSync` in the caller's transaction (started through
+   * `PgTransactionManager.run` or `executeWithPostCommit`, so the worker is
+   * woken on commit), attributed to `requestedBy`. False when the container
+   * is not active: its keys are written when it becomes active.
+   * `despiteAttention` for a revocation (a key that must leave the guest),
+   * which runs on a parked container too.
+   */
+  async enqueueInTransaction(
+    transaction: Transaction<NyabaseDatabase>,
+    containerId: string,
+    operation: SshSyncOperation,
+    requestedBy: string | null,
+    options: { despiteAttention?: boolean } = {},
+  ): Promise<boolean> {
+    const container = await transaction.selectFrom('control.containers')
+      .select(['id', 'server_id', 'revision', 'lifecycle_phase'])
+      .where('id', '=', containerId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!container || container.lifecycle_phase !== 'active') {
       return false;
     }
+    const revision = Number(container.revision) + 1;
+    const updated = await transaction.updateTable('control.containers')
+      .set({ revision })
+      .where('id', '=', containerId)
+      .where('revision', '=', container.revision)
+      .returning(['id', 'server_id', 'revision'])
+      .executeTakeFirst();
+    if (!updated) {
+      throw new Error('CONTAINER_REVISION_CONFLICT');
+    }
+    await this.intents.createPending({
+      kind: IntentKind.ContainerUpdate,
+      resourceType: IntentResourceType.Container,
+      resourceId: containerId,
+      serverId: updated.server_id,
+      requestedBy,
+      targetRevision: updated.revision,
+      request: { operation, ...(options.despiteAttention ? { [DESPITE_ATTENTION_FIELD]: true } : {}) },
+    }, transaction);
     return true;
   }
 }

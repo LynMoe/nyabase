@@ -14,6 +14,7 @@ import {
   AuditAction,
   MAX_PLATFORM_ACTIVE_USERS,
   Role,
+  type UserDirectoryEntryDto,
   type UserDto,
   UserStatus,
 } from '@nyabase/common';
@@ -36,8 +37,11 @@ import {
 } from '../iam/administration.js';
 import { afterCommit } from '../platform/post-commit.js';
 import { requireUserId } from '../iam/actor.js';
+import { ContainerSshConvergenceService } from '../containers/container-ssh.js';
 
 export const MAX_LIFETIME_USERS = 4_096;
+/** Matches `searchDirectory` returns at most. */
+const USER_DIRECTORY_LIMIT = 20;
 
 /** Lowest free id in 1..=4096 (ids of deleted users stay occupied, so they are never reused). */
 export function pickNextUserNumericId(used: Iterable<number>): number | null {
@@ -103,6 +107,7 @@ export class UsersService {
     private readonly auditService: AuditService,
     private readonly changes: AccessChangeNotifier,
     private readonly sessions: SessionRevocationService,
+    private readonly containerSsh: ContainerSshConvergenceService,
   ) {}
 
   async createUser(
@@ -220,6 +225,32 @@ export class UsersService {
   }
 
   /**
+   * Active users whose username or display name contains `query` (case
+   * ignored), exact and leading matches first, at most 20: only what picking
+   * someone to share a container with needs.
+   */
+  async searchDirectory(query: string): Promise<UserDirectoryEntryDto[]> {
+    const needle = query.trim().toLowerCase();
+    // Backslash is PostgreSQL's default LIKE escape.
+    const literal = needle.replace(/[\\%_]/g, (character) => `\\${character}`);
+    const rows = await this.database.selectFrom('iam.users')
+      .select(['id', 'username', 'display_name'])
+      .where('status', '=', UserStatus.Active)
+      .where((where) => where.or([
+        where('username', 'ilike', `%${literal}%`),
+        where('display_name', 'ilike', `%${literal}%`),
+      ]))
+      .orderBy(sql`CASE
+        WHEN lower(username) = ${needle} THEN 0
+        WHEN lower(username) LIKE ${`${literal}%`} OR lower(display_name) LIKE ${`${literal}%`} THEN 1
+        ELSE 2 END`)
+      .orderBy('username')
+      .limit(USER_DIRECTORY_LIMIT)
+      .execute();
+    return rows.map((row) => ({ id: row.id, username: row.username, displayName: row.display_name }));
+  }
+
+  /**
    * Administrative collection projection (with the note, last login and last activity): one query per table, never a per-user lookup.
    */
   async listDtos(): Promise<UserDto[]> {
@@ -265,7 +296,9 @@ export class UsersService {
     const passwordHash = dto.password
       ? await this.authService.hashPassword(dto.password)
       : undefined;
+    let statusChanged = false;
     const saved = await this.transactions.run(async (transaction) => {
+      statusChanged = false;
       const user = await transaction.selectFrom('iam.users')
         .selectAll()
         .where('id', '=', id)
@@ -332,6 +365,7 @@ export class UsersService {
       }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
       if (dto.status !== undefined && dto.status !== user.status) {
         afterCommit(transaction, () => this.changes.notify());
+        statusChanged = true;
       }
       const saved = this.toUser(updated);
       if (actorId !== undefined) {
@@ -363,6 +397,7 @@ export class UsersService {
       return saved;
     });
     await this.notifyProxySnapshotsChanged('user-updated');
+    if (statusChanged) await this.syncSharedContainers(id);
     return saved;
   }
 
@@ -372,6 +407,7 @@ export class UsersService {
    * the account, and the final active administrator is protected.
    */
   async deleteUserPermanently(actor: Actor, userId: string): Promise<{ deleted: boolean }> {
+    let unshared: string[] = [];
     await this.transactions.run(async (transaction) => {
       await assertCanAdministerUser(transaction, requireUserId(actor), userId);
       const user = await transaction.selectFrom('iam.users')
@@ -405,6 +441,11 @@ export class UsersService {
       await transaction.deleteFrom('iam.server_grants').where('user_id', '=', userId).execute();
       await transaction.deleteFrom('iam.shared_backend_grants').where('user_id', '=', userId).execute();
       await transaction.deleteFrom('control.access_lapses').where('user_id', '=', userId).execute();
+      // Containers shared with the user (their own are gone already).
+      unshared = (await transaction.deleteFrom('control.container_shares')
+        .where('user_id', '=', userId)
+        .returning('container_id')
+        .execute()).map((share) => share.container_id);
       await transaction.updateTable('iam.users')
         .set({ status: UserStatus.Deleted })
         .where('id', '=', userId)
@@ -418,6 +459,10 @@ export class UsersService {
       );
       afterCommit(transaction, () => this.sessions.revoke(userId));
     });
+    if (unshared.length > 0) {
+      await this.notifyProxySnapshotsChanged('user-deleted');
+      await this.syncSharedContainers(userId, unshared);
+    }
     return { deleted: true };
   }
 
@@ -588,6 +633,24 @@ export class UsersService {
         }
         : {}),
     };
+  }
+
+  /**
+   * Only an active user's keys are in the containers shared with them: rewrite
+   * those (`containerIds` when the shares are already gone). Best effort, like
+   * a key change: a failure leaves the keys to the next sync of the container,
+   * and the SSH proxy refuses an inactive user meanwhile.
+   */
+  private async syncSharedContainers(userId: string, containerIds?: readonly string[]): Promise<void> {
+    try {
+      await this.containerSsh.reconcileSharedWith(userId, containerIds);
+    } catch (error) {
+      this.logger.warn(
+        `SSH key sync of the containers shared with user ${userId} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private async notifyProxySnapshotsChanged(reason: string): Promise<void> {

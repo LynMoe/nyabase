@@ -15,6 +15,7 @@ import type { Kysely } from 'kysely';
 import { NyabaseConfigService } from '../platform/config/nyabase-config.service.js';
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
+import { SHARED_WITH } from '../platform/persistence-pg/container-shares.js';
 import { AccessResolverService } from '../iam/access-resolver.service.js';
 import { assertListScope, type Actor, requireUserId } from '../iam/actor.js';
 import { isLocalPoolDto } from '../storage-pools/storage-pool-capability.js';
@@ -219,27 +220,42 @@ export class PerformanceQueryService {
     };
   }
 
-  private async selfUsage(actorId: string, containerId: string, scope: ListScope): Promise<PerformanceSelfResponse> {
-    const admin = scope === 'all';
+  /**
+   * The server of a container whose usage the actor may see: their own, one
+   * shared with them, anyone's with `scope=all`. No grant of the viewer's on
+   * the server is asked: a container shared with you runs on its owner's.
+   */
+  private async containerServer(
+    actorId: string,
+    containerId: string,
+    scope: ListScope,
+  ): Promise<{ id: string; name: string }> {
     const row = await this.database
       .selectFrom('control.containers')
-      .select(['id', 'server_id', 'owner_id', 'lifecycle_phase'])
-      .where('id', '=', containerId)
+      .innerJoin('infra.servers as s', 's.id', 'control.containers.server_id')
+      .select(['s.id', 's.name', 'control.containers.owner_id', 'control.containers.lifecycle_phase', SHARED_WITH])
+      .where('control.containers.id', '=', containerId)
       .executeTakeFirst();
     if (!row || row.lifecycle_phase === 'deleting') throw new NotFoundException('Container not found');
-    if (!admin && row.owner_id !== actorId) throw new NotFoundException('Container not found');
-    const servers = await this.resolveServers(actorId, row.server_id, scope);
+    const visible = scope === 'all' || row.owner_id === actorId || row.shared_with.includes(actorId);
+    if (!visible) throw new NotFoundException('Container not found');
+    return { id: row.id, name: row.name };
+  }
+
+  private async selfUsage(actorId: string, containerId: string, scope: ListScope): Promise<PerformanceSelfResponse> {
+    const server = await this.containerServer(actorId, containerId, scope);
+    const servers = [server];
     const containers = (await this.loadContainers(servers)).filter((container) => container.id === containerId);
     const samples = await this.queryInstant(servers.map((server) => server.id));
     const scrapeUp = await this.queryScrapeUp(servers.map((server) => server.id));
     const usage = buildUsage({ containers, samples, scrapeUp, now: Date.now(), admin: true });
-    const server = usage.servers[0];
-    const container = server?.containers[0];
-    if (!server || !container) throw new NotFoundException('Container not found');
+    const usageServer = usage.servers[0];
+    const container = usageServer?.containers[0];
+    if (!usageServer || !container) throw new NotFoundException('Container not found');
     return {
-      sampledAt: server.sampledAt,
-      stale: server.stale,
-      serverId: row.server_id,
+      sampledAt: usageServer.sampledAt,
+      stale: usageServer.stale,
+      serverId: server.id,
       container: {
         containerId: container.containerId,
         name: container.name,
@@ -263,7 +279,6 @@ export class PerformanceQueryService {
     query: PerformanceQuery,
     scope: ListScope,
   ): Promise<PerformanceMultiSeriesResponse> {
-    const admin = scope === 'all';
     if (query.metric) throw new BadRequestException('metric or range is invalid');
     const requested = (query.metrics ?? '').split(',').filter(Boolean);
     const metrics: PerformanceMetric[] = ['cpu', 'memory', 'disk', 'gpu', 'network'];
@@ -273,15 +288,18 @@ export class PerformanceQueryService {
     if (!RANGES[range]) throw new BadRequestException('metric or range is invalid');
     const containerId = optionalUuid(query.containerId, 'containerId');
     const userId = adminUserFilter(query, scope);
-    const servers = await this.resolveServers(actorId, query.serverId, scope);
+    // One container's charts: whoever may see it (`containerServer`), on its server only.
+    const servers = containerId
+      ? [await this.containerServer(actorId, containerId, scope)]
+      : await this.resolveServers(actorId, query.serverId, scope);
+    if (containerId && query.serverId !== undefined && servers[0]!.id !== query.serverId) {
+      throw new NotFoundException('Container not found');
+    }
     let containers = await this.loadContainers(servers);
     if (userId) containers = containers.filter((container) => container.ownerId === userId);
     if (containerId) {
       containers = containers.filter((container) => container.id === containerId);
-      const container = containers[0];
-      if (!container || (!admin && container.ownerId !== actorId)) {
-        throw new NotFoundException('Container not found');
-      }
+      if (containers.length === 0) throw new NotFoundException('Container not found');
     }
     const window = RANGES[range];
     const end = Math.floor(Date.now() / 1000 / window.step) * window.step;

@@ -265,6 +265,14 @@ describe('canonical container and volume contracts', () => {
       '10.0.0.1 ssh-ed25519 AAAAproxy',
       '@cert-authority *.nya ssh-ed25519 AAAAca',
     ].join('\n'));
+    // Owners who shared a container: their authority for their qualified names only.
+    expect(formatSshKnownHosts({
+      endpoints: [],
+      hostSuffix: 'nya',
+      proxyHostKey: 'ssh-ed25519 AAAAproxy',
+      hostCertificateAuthority: 'ssh-ed25519 AAAAca bob',
+      sharingOwners: [{ username: 'alice', hostCertificateAuthority: 'ssh-ed25519 AAAAalice alice' }],
+    })).toBe('@cert-authority *.nya ssh-ed25519 AAAAca\n@cert-authority *.alice.nya ssh-ed25519 AAAAalice');
     const prompt = formatSshAgentSetupPrompt({
       sshConfig: 'Host *.nya\n  User root',
       knownHosts: '@cert-authority *.nya ssh-ed25519 AAAAca',
@@ -628,6 +636,7 @@ describe('canonical DTO shapes', () => {
       volumes: [],
       sharedVolumes: [],
       access: { phase: 'live', expiresAt: null },
+      viewer: 'owner',
       needsAttention: false,
       failureCode: null,
       failureReason: null,

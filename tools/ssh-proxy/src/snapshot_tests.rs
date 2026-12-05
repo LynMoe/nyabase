@@ -1,5 +1,6 @@
 use super::*;
 use crate::control::ControlPlane;
+use crate::protocol::ProxyUser;
 use crate::test_support::*;
 use pretty_assertions::assert_eq;
 
@@ -107,19 +108,19 @@ fn resolves_direct_tcpip_targets_by_container_name_within_the_owner() {
     let snapshot = fixture_snapshot();
     for target in ["solo", "SOLO", "solo.nya", "Solo.NYA.", "10.0.0.4"] {
         let route = snapshot
-            .resolve_owned_route_for_user_target("user-a", target)
+            .resolve_route_for_user_target("user-a", target)
             .unwrap_or_else(|reason| panic!("{target}: {reason}"));
         assert_eq!(route.container_id, "container-c", "{target}");
         assert_eq!(route.routed_ip, "10.0.0.4", "{target}");
     }
     // user-b owns another `solo`, never alice's.
     let foreign = snapshot
-        .resolve_owned_route_for_user_target("user-b", "solo.nya")
+        .resolve_route_for_user_target("user-b", "solo.nya")
         .unwrap();
     assert_eq!(foreign.container_id, "container-f");
     assert_eq!(
         snapshot
-            .resolve_owned_route_for_user_target("user-b", "10.0.0.4")
+            .resolve_route_for_user_target("user-b", "10.0.0.4")
             .unwrap_err(),
         RejectReason::RouteNotFound,
     );
@@ -130,16 +131,132 @@ fn rejects_ambiguous_inactive_and_malformed_name_targets() {
     let snapshot = fixture_snapshot();
     let resolve = |target: &str| {
         snapshot
-            .resolve_owned_route_for_user_target("user-a", target)
+            .resolve_route_for_user_target("user-a", target)
             .unwrap_err()
     };
     assert_eq!(resolve("work.nya"), RejectReason::AmbiguousContainer);
     assert_eq!(resolve("sleeping.nya"), RejectReason::RouteNotFound);
     assert_eq!(resolve("gpu"), RejectReason::RouteNotFound);
     assert_eq!(resolve("missing.nya"), RejectReason::RouteNotFound);
-    for target in ["solo.other", "a.solo.nya", "-solo", "", ".nya", "so_lo"] {
+    for target in [
+        "a.b.solo.nya",
+        "solo.a",
+        "solo.al!ce",
+        "solo..nya",
+        "-solo",
+        "",
+        ".nya",
+        "so_lo",
+    ] {
         assert_eq!(resolve(target), RejectReason::InvalidTarget, "{target:?}");
     }
+    // Owner-qualified, but no such owner (`solo.other` is not under the suffix).
+    for target in ["solo.other", "a.solo.nya"] {
+        assert_eq!(resolve(target), RejectReason::RouteNotFound, "{target:?}");
+    }
+}
+
+/// alice's `solo` (container-c) shared with bob.
+fn shared_snapshot() -> RoutingSnapshot {
+    let mut proxy = fixture_proxy_snapshot(7);
+    proxy.users.push(ProxyUser {
+        id: "user-c".to_string(),
+        username: "bob_2".to_string(),
+        status: "active".to_string(),
+        public_keys: vec![OTHER_KEY.to_string()],
+    });
+    proxy
+        .containers
+        .iter_mut()
+        .find(|container| container.id == "container-c")
+        .unwrap()
+        .shared_with = vec!["user-c".to_string()];
+    RoutingSnapshot::from_snapshot(proxy).unwrap()
+}
+
+#[test]
+fn a_shared_container_is_reached_by_owner_qualified_name_or_ip() {
+    let snapshot = shared_snapshot();
+    for target in [
+        "solo.alice.nya",
+        "SOLO.Alice.NYA.",
+        "solo.alice",
+        "10.0.0.4",
+    ] {
+        let route = snapshot
+            .resolve_route_for_user_target("user-c", target)
+            .unwrap_or_else(|reason| panic!("{target}: {reason}"));
+        assert_eq!(route.container_id, "container-c", "{target}");
+        // The route is bob's: history and revocation follow the key holder.
+        assert_eq!(route.user_id, "user-c", "{target}");
+        assert_eq!(route.username, "bob_2", "{target}");
+    }
+    // A bare name is one of your own containers; alice's others are not shared.
+    for target in [
+        "solo.nya",
+        "solo",
+        "work.alice.nya",
+        "gpu.alice",
+        "10.0.0.2",
+    ] {
+        assert_eq!(
+            snapshot
+                .resolve_route_for_user_target("user-c", target)
+                .unwrap_err(),
+            RejectReason::RouteNotFound,
+            "{target}",
+        );
+    }
+    // The owner may qualify their own names too.
+    assert_eq!(
+        snapshot
+            .resolve_route_for_user_target("user-a", "solo.alice.nya")
+            .unwrap()
+            .container_id,
+        "container-c",
+    );
+    // Name lookup stays within the named owner: bob owns nothing called solo.
+    assert_eq!(
+        snapshot
+            .resolve_route_for_user_target("user-a", "solo.bob_2")
+            .unwrap_err(),
+        RejectReason::RouteNotFound,
+    );
+}
+
+#[test]
+fn unsharing_revokes_the_route_of_an_open_bridge() {
+    let shared = shared_snapshot();
+    let route = shared
+        .resolve_route_for_user_target("user-c", "solo.alice.nya")
+        .unwrap();
+    let bridged = crate::runtime::ConnectionRouteInfo::from(&route);
+    assert!(bridged.still_authorized(&shared));
+    let unshared = fixture_snapshot();
+    assert!(!bridged.still_authorized(&unshared));
+    // The owner's own bridge to it is untouched.
+    let own = crate::runtime::ConnectionRouteInfo::from(
+        &unshared
+            .resolve_route_for_user_ip("user-a", "10.0.0.4")
+            .unwrap(),
+    );
+    assert!(own.still_authorized(&unshared));
+}
+
+#[test]
+fn a_container_from_a_backend_without_sharing_is_unshared() {
+    let container: crate::protocol::ProxyContainer = serde_json::from_value(serde_json::json!({
+        "id": "container-c",
+        "ownerId": "user-a",
+        "serverId": "server-a",
+        "imageId": "image-a",
+        "name": "solo",
+        "instanceName": "runtime-c",
+    }))
+    .unwrap();
+    assert!(container.shared_with.is_empty());
+    assert!(container.admits("user-a"));
+    assert!(!container.admits("user-c"));
 }
 
 #[test]
@@ -209,7 +326,7 @@ fn routes_ignore_the_server_agent_status() {
     assert_eq!(route.container.id, "container-c");
     assert_eq!(
         snapshot
-            .resolve_owned_route_for_user_ip("user-a", "10.0.0.4")
+            .resolve_route_for_user_ip("user-a", "10.0.0.4")
             .map(|route| route.container_id),
         Ok("container-c".to_string()),
     );

@@ -53,8 +53,10 @@ const signal = new AbortController().signal;
 const audit = vi.fn(async () => undefined);
 
 describe('container host certificate', () => {
-  it('certifies the name with and without the suffix', () => {
-    expect(hostCertificatePrincipals('Work', 'nya')).toEqual(['work.nya', 'work']);
+  it('certifies the name and the owner-qualified name, with and without the suffix', () => {
+    expect(hostCertificatePrincipals('Work', 'alice', 'nya'))
+      .toEqual(['work.nya', 'work', 'work.alice.nya', 'work.alice']);
+    expect(hostCertificatePrincipals('work', 'alice', '')).toEqual(['work', 'work.alice']);
   });
 
   it('issues the certificate and drop-in, reloads sshd, then leaves a converged guest alone', async () => {

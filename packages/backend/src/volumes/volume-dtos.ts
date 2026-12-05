@@ -117,21 +117,25 @@ export function toAttachmentDto(
     bind_state: VolumeAttachmentSummaryDto['bindState'];
     created_at: Date | string;
     updated_at: Date | string;
+    volume_name: string;
+    volume_size_bytes: string | number | bigint;
+    volume_used_bytes: string | number | bigint | null;
   },
-  volumeName: string,
   extra: { kind: 'local' | 'shared'; maintenance: boolean },
 ): VolumeAttachmentDto {
   return {
     id: row.id,
     containerId: row.container_id,
     volumeId: row.volume_id,
-    volumeName,
+    volumeName: row.volume_name,
     deviceName: row.device_name,
     containerPath: row.container_path,
     readOnly: row.read_only,
     bindState: row.bind_state,
     kind: extra.kind,
     maintenance: extra.maintenance,
+    sizeBytes: numberValue(row.volume_size_bytes),
+    usedBytes: row.volume_used_bytes === null ? null : numberValue(row.volume_used_bytes),
     createdAt: isoDate(row.created_at) ?? new Date(0).toISOString(),
     updatedAt: isoDate(row.updated_at) ?? new Date(0).toISOString(),
   };
@@ -257,7 +261,7 @@ export class VolumeDtoAssembler {
     const filtered = rows.filter((row) => (
       kind === 'shared' ? row.shared_backend_id !== null : row.shared_backend_id === null
     ));
-    return filtered.map((row) => toAttachmentDto(row, row.volume_name, {
+    return filtered.map((row) => toAttachmentDto(row, {
       kind,
       maintenance: row.maintenance === true,
     }));

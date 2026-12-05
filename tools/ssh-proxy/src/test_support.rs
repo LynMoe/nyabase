@@ -197,6 +197,7 @@ pub(crate) fn container(
         image_id: image_id.to_string(),
         name: name.to_string(),
         instance_name: instance_name.to_string(),
+        shared_with: Vec::new(),
     }
 }
 

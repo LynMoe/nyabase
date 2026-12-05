@@ -2,7 +2,7 @@ use crate::protocol::{
     ProxyContainer, ProxyImage, ProxyRoute, ProxyServer, ProxySnapshot, ProxyUser,
 };
 use crate::runtime::lock;
-use crate::session::OwnedResolvedRoute;
+use crate::session::AuthorizedRoute;
 use anyhow::{Context, Result};
 use arc_swap::ArcSwapOption;
 use proxy_common::clock::{absolute_snapshot_remaining, now_ms};
@@ -303,29 +303,41 @@ impl RoutingSnapshot {
         }
     }
 
-    /// Resolves a `direct-tcpip` target: a routed IPv4 address, or one of the
-    /// user's container names, bare (`work`) or with the host suffix
-    /// (`work.nya`). Name lookup never crosses owners.
-    pub(crate) fn resolve_owned_route_for_user_target(
+    /// Resolves a `direct-tcpip` target: a routed IPv4 address, or a container
+    /// name with or without the host suffix: bare (`work`, `work.nya`) for one
+    /// of the user's own containers, owner-qualified (`work.alice`,
+    /// `work.alice.nya`) for a container `alice` owns, the user's own or one
+    /// shared with them. Name lookup stays within the one owner.
+    pub(crate) fn resolve_route_for_user_target(
         &self,
         user_id: &str,
         target: &str,
-    ) -> Result<OwnedResolvedRoute, RejectReason> {
+    ) -> Result<AuthorizedRoute, RejectReason> {
         if target.parse::<Ipv4Addr>().is_ok() {
-            return self.resolve_owned_route_for_user_ip(user_id, target);
+            return self.resolve_route_for_user_ip(user_id, target);
         }
-        let name = self
-            .container_name_for_host(target)
+        let host = self
+            .host_target(target)
             .ok_or(RejectReason::InvalidTarget)?;
+        let owner_id = match &host.owner {
+            None => user_id,
+            Some(owner) => self
+                .users
+                .iter()
+                .find(|user| user.username.eq_ignore_ascii_case(owner))
+                .map(|user| user.id.as_str())
+                .ok_or(RejectReason::RouteNotFound)?,
+        };
+        let name = host.name;
         let mut resolved = self
             .containers
             .iter()
             .filter(|container| {
-                container.owner_id == user_id && container.name.eq_ignore_ascii_case(&name)
+                container.owner_id == owner_id && container.name.eq_ignore_ascii_case(&name)
             })
             .filter_map(|container| self.routes_by_container_id.get(&container.id))
             .filter_map(|route| route.routed_ip.as_deref())
-            .filter_map(|address| self.resolve_owned_route_for_user_ip(user_id, address).ok())
+            .filter_map(|address| self.resolve_route_for_user_ip(user_id, address).ok())
             .filter(|route| route.container_name.eq_ignore_ascii_case(&name));
         let Some(route) = resolved.next() else {
             return Err(RejectReason::RouteNotFound);
@@ -336,33 +348,48 @@ impl RoutingSnapshot {
         Ok(route)
     }
 
-    /// The container name a hostname target names, or `None` for anything
-    /// that is not one DNS label, optionally followed by the host suffix.
-    pub(crate) fn container_name_for_host(&self, target: &str) -> Option<String> {
+    /// The container a hostname target names: `<name>` or `<name>.<owner>`,
+    /// optionally followed by the host suffix (stripped first, so with suffix
+    /// `nya` the target `work.nya` is the bare name). `None` for anything else.
+    pub(crate) fn host_target(&self, target: &str) -> Option<HostTarget> {
         let host = target.trim_end_matches('.').to_ascii_lowercase();
-        let label = if self.host_suffix.is_empty() {
+        let labels = if self.host_suffix.is_empty() {
             host.as_str()
         } else {
             host.strip_suffix(self.host_suffix.as_str())
                 .and_then(|rest| rest.strip_suffix('.'))
                 .unwrap_or(host.as_str())
         };
-        let valid = (1..=63).contains(&label.len())
-            && label
+        let (name, owner) = match labels.split_once('.') {
+            None => (labels, None),
+            Some((name, owner)) => (name, Some(owner)),
+        };
+        let name_valid = (1..=63).contains(&name.len())
+            && name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            && label.as_bytes()[0].is_ascii_alphanumeric();
-        valid.then(|| label.to_string())
+            && name.as_bytes()[0].is_ascii_alphanumeric();
+        // Usernames are `[a-z0-9_-]{2,64}`.
+        let owner_valid = owner.is_none_or(|owner| {
+            (2..=64).contains(&owner.len())
+                && owner
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        });
+        (name_valid && owner_valid).then(|| HostTarget {
+            name: name.to_string(),
+            owner: owner.map(ToOwned::to_owned),
+        })
     }
 
-    pub(crate) fn resolve_owned_route_for_user_ip(
+    pub(crate) fn resolve_route_for_user_ip(
         &self,
         user_id: &str,
         routed_ip: &str,
-    ) -> Result<OwnedResolvedRoute, RejectReason> {
+    ) -> Result<AuthorizedRoute, RejectReason> {
         let mut candidates = Vec::new();
         for container in &self.containers {
-            if container.owner_id != user_id {
+            if !container.admits(user_id) {
                 continue;
             }
             if !self
@@ -394,7 +421,7 @@ impl RoutingSnapshot {
             if ip != routed_ip {
                 continue;
             }
-            candidates.push(OwnedResolvedRoute {
+            candidates.push(AuthorizedRoute {
                 user_id: user_id.to_string(),
                 username: self
                     .users
@@ -437,6 +464,14 @@ pub(crate) fn is_routable_container_ipv4(value: &str) -> bool {
             && !address.is_multicast()
             && address != Ipv4Addr::BROADCAST
     })
+}
+
+/// A hostname `direct-tcpip` target (`RoutingSnapshot::host_target`), lower-cased.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HostTarget {
+    pub(crate) name: String,
+    /// The owner's username when qualified (`work.alice`); the user's own container otherwise.
+    pub(crate) owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

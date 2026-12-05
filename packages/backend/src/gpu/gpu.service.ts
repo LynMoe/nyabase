@@ -19,6 +19,7 @@ import {
 import { sql, type Kysely } from 'kysely';
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
+import { SHARED_WITH } from '../platform/persistence-pg/container-shares.js';
 import { PgTransactionManager } from '../platform/persistence-pg/transaction.js';
 import { resolveServerAccess } from '../iam/effective-access.js';
 import { AuditService } from '../iam/audit.service.js';
@@ -116,12 +117,44 @@ export class GpuService {
     return this.getServerGpu(serverId);
   }
 
-  /** `scope=mine`: devices the caller's grant allows; `scope=all`: the full inventory (`ManageServers`/`ManageGrants`). */
-  async listDevices(actor: Actor, serverId: string, scope: ListScope): Promise<GpuDevicesResponseDto> {
+  /**
+   * `scope=mine`: devices the caller's grant allows, or with `containerId` the
+   * cards that container holds, for its owner or a user it is shared with (it
+   * runs on the owner's grant, so theirs is not asked); `scope=all`: the full
+   * inventory (`ManageServers`/`ManageGrants`).
+   */
+  async listDevices(
+    actor: Actor,
+    serverId: string,
+    scope: ListScope,
+    containerId?: string,
+  ): Promise<GpuDevicesResponseDto> {
     assertListScope(actor, scope, Role.UserAdmin);
-    return scope === 'all'
-      ? this.listAllDevices(serverId)
-      : this.listGrantedDevices(requireUserId(actor), serverId);
+    if (scope === 'all') return this.listAllDevices(serverId);
+    return containerId === undefined
+      ? this.listGrantedDevices(requireUserId(actor), serverId)
+      : this.listContainerDevices(requireUserId(actor), serverId, containerId);
+  }
+
+  private async listContainerDevices(userId: string, serverId: string, containerId: string): Promise<GpuDevicesResponseDto> {
+    const container = await this.database.selectFrom('control.containers')
+      .select(['owner_id', 'server_id', 'lifecycle_phase', SHARED_WITH])
+      .where('id', '=', containerId)
+      .executeTakeFirst();
+    const visible = container !== undefined
+      && container.server_id === serverId
+      && container.lifecycle_phase !== 'deleting'
+      && (container.owner_id === userId || container.shared_with.includes(userId));
+    if (!visible) throw new NotFoundException('Container not found');
+    const [{ resources, metricSamples }, pciAddresses, enabled] = await Promise.all([
+      this.loadInventory(serverId),
+      this.claims.listForContainer(containerId),
+      this.claims.isEnabled(serverId),
+    ]);
+    return {
+      items: listGpuDevices({ resources, metricSamples, grant: { pciAddresses }, admin: false }),
+      enabled,
+    };
   }
 
   private async listAllDevices(serverId: string): Promise<GpuDevicesResponseDto> {

@@ -97,6 +97,7 @@ const FAILURE_CODE_ZH: Partial<Record<string, string>> = {
   [FailureCode.ServerAlreadyConnected]: '服务器已连接',
   [FailureCode.TrustTokenExpired]: '信任令牌已过期',
   [FailureCode.InstanceBusy]: '实例忙碌，请稍后重试',
+  [FailureCode.ContainerShareLimit]: '分享人数已达上限',
   [FailureCode.PreflightCleanupFailed]: '预检清理失败',
   [FailureCode.PreflightFailed]: '预检失败',
   [FailureCode.PermissionDenied]: '权限不足',

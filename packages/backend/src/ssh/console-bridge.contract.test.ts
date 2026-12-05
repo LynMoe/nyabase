@@ -61,6 +61,7 @@ describe('Incus console bridge contract', () => {
         rows: 24,
       })),
       isRevoked: () => false,
+      stillPermitted: async () => true,
       release: vi.fn(),
       openExec: vi.fn(async () => physical),
     };

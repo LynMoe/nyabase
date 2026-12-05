@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ContainerStatus,
+  MAX_CONTAINER_SHARES,
   MAX_HTTP_PROXY_CERTIFICATE_PEM_LENGTH,
   MAX_HTTP_PROXY_DOMAIN_POOLS,
   MAX_HTTP_PROXY_PRIVATE_KEY_PEM_LENGTH,
@@ -53,6 +54,7 @@ describe('bounded SSH proxy snapshots', () => {
         imageId: id,
         name: 'work',
         instanceName: 'nyc-11111111111141118111111111111111',
+        sharedWith: [],
       }],
       routes: [{
         containerId: id,
@@ -120,6 +122,7 @@ describe('bounded SSH proxy snapshots', () => {
         imageId: id,
         name: repeated('c', 64),
         instanceName: 'nyc-11111111111141118111111111111111',
+        sharedWith: Array.from({ length: MAX_CONTAINER_SHARES }, () => id),
       })),
       routes: Array.from({ length: MAX_SSH_PROXY_CONTAINERS }, () => ({
         containerId: id,

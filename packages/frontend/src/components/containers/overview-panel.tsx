@@ -82,9 +82,11 @@ function SpecCard({
               </Link>
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={onEdit} data-testid="edit-container-spec">
-            <Pencil className="h-4 w-4" />编辑
-          </Button>
+          {container.viewer === 'shared' ? null : (
+            <Button size="sm" variant="outline" onClick={onEdit} data-testid="edit-container-spec">
+              <Pencil className="h-4 w-4" />编辑
+            </Button>
+          )}
         </>
       )}
     >

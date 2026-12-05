@@ -6,12 +6,15 @@ import type { ContainerControlTable } from '../platform/persistence-pg/container
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
 import { committedRootBytesSql } from '../platform/persistence-pg/committed-bytes.js';
+import { containersSharedWith, SHARED_WITH } from '../platform/persistence-pg/container-shares.js';
 import { deriveInstanceName } from '../incus/instance-spec.js';
 import { numberValue } from '../platform/domain-utils.js';
 import { containerRedriveDue } from '../volumes/detach-redrive.js';
 
 export type ContainerExecutor = Kysely<NyabaseDatabase> | Transaction<NyabaseDatabase>;
 export type ContainerRow = Selectable<ContainerControlTable>;
+/** A container row with the users it is shared with: what `assertCanAccess` decides on. */
+export type ContainerAccessRow = ContainerRow & { shared_with: string[] };
 
 /** Request `reason` of the stops an access lapse enforces (`ContainerControlService.enforceStop`). */
 export const ACCESS_LAPSE_STOP_REASON = 'access_lapse';
@@ -120,21 +123,26 @@ export interface NetworkClaimRecord {
 export class ContainerControlRepository {
   constructor(@Inject(PG_DATABASE) private readonly database: Kysely<NyabaseDatabase>) {}
 
+  /** `sharedWith`: the containers shared with that user. */
   list(
-    options: { ownerId?: string; serverId?: string } = {},
+    options: { ownerId?: string; sharedWith?: string; serverId?: string } = {},
     executor: ContainerExecutor = this.database,
   ) {
     let query = executor.selectFrom('control.containers')
       .selectAll()
       .orderBy('created_at', 'desc');
     if (options.ownerId) query = query.where('owner_id', '=', options.ownerId);
+    if (options.sharedWith) {
+      query = query.where('id', 'in', containersSharedWith(executor, options.sharedWith));
+    }
     if (options.serverId) query = query.where('server_id', '=', options.serverId);
     return query.execute();
   }
 
-  find(id: string, executor: ContainerExecutor = this.database) {
+  find(id: string, executor: ContainerExecutor = this.database): Promise<ContainerAccessRow | undefined> {
     return executor.selectFrom('control.containers')
       .selectAll()
+      .select(SHARED_WITH)
       .where('id', '=', id)
       .executeTakeFirst();
   }
@@ -227,9 +235,10 @@ export class ContainerControlRepository {
     return rows[0]?.due === true;
   }
 
-  lock(id: string, executor: Transaction<NyabaseDatabase>) {
+  lock(id: string, executor: Transaction<NyabaseDatabase>): Promise<ContainerAccessRow | undefined> {
     return executor.selectFrom('control.containers')
       .selectAll()
+      .select(SHARED_WITH)
       .where('id', '=', id)
       .forUpdate()
       .executeTakeFirst();

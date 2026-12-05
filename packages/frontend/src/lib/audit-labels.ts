@@ -29,6 +29,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   [AuditAction.RestartContainer]: '重启容器',
   [AuditAction.DeleteContainer]: '删除容器',
   [AuditAction.RenameContainer]: '重命名容器',
+  [AuditAction.ShareContainer]: '分享容器',
+  [AuditAction.UnshareContainer]: '取消分享容器',
   [AuditAction.UpdateContainerLimits]: '更新容器限额',
   [AuditAction.ResizeContainerRoot]: '调整系统盘',
   [AuditAction.UpdateContainerGpu]: '更新容器 GPU',

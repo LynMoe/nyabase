@@ -43,6 +43,8 @@ export interface ContainerRow {
   gateway: string | null;
   dns_servers: string[];
   login_user: string;
+  /** The owner's username: SSH host certificates name the container `<name>.<owner>` too. */
+  owner_username: string;
   ssh_public_key: string | null;
 }
 export interface ContainerAttachment {
@@ -78,17 +80,31 @@ const SCAN_FAILED_RETRY_AFTER_MS = {
   'container.delete': 15 * 60_000,
 } as const;
 
-/** Build guest authorized_keys from platform user public keys only (T3 jump). */
-function composeAuthorizedKeys(
-  userKeys: string | null | undefined,
+/** One platform key for the guest: the owner's (`sharedWith` null) or a user's the container is shared with. */
+export interface AuthorizedKeyEntry {
+  readonly sharedWith: string | null;
+  readonly key: string;
+}
+
+/**
+ * The platform's part of the guest's authorized_keys (T3 jump): the owner's
+ * keys, then the keys of each active user the container is shared with under
+ * a `# shared with <username>` line, each key once. Null when there is none.
+ */
+export function composeAuthorizedKeys(
+  entries: readonly AuthorizedKeyEntry[] | null | undefined,
 ): string | null {
-  if (!userKeys) return null;
   const lines: string[] = [];
   const seen = new Set<string>();
-  for (const line of userKeys.split('\n')) {
-    const key = line.trim();
+  let labelled: string | null = null;
+  for (const entry of entries ?? []) {
+    const key = entry.key.trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
+    if (entry.sharedWith !== null && entry.sharedWith !== labelled) {
+      lines.push(`# shared with ${entry.sharedWith}`);
+      labelled = entry.sharedWith;
+    }
     lines.push(key);
   }
   return lines.length > 0 ? lines.join('\n') : null;
@@ -202,13 +218,25 @@ export class ContainerReconcileStore {
         's.dns_servers as dns_servers',
         'i.login_user as login_user',
       ])
-      .select((expression) => expression
-        .selectFrom('iam.ssh_public_keys as user_keys')
-        .select(sql<string | null>`
-          string_agg(user_keys.key_text, E'\n' order by user_keys.created_at asc, user_keys.id asc)
-        `.as('keys'))
-        .whereRef('user_keys.user_id', '=', 'c.owner_id')
-        .as('user_ssh_public_keys'))
+      .select(sql<string>`(SELECT username FROM iam.users WHERE id = c.owner_id)`.as('owner_username'))
+      // The owner's keys, then those of every active user it is shared with.
+      .select(sql<AuthorizedKeyEntry[] | null>`(
+          SELECT jsonb_agg(jsonb_build_object('sharedWith', holder.shared_with, 'key', holder.key_text)
+            ORDER BY holder.rank, holder.shared_at, holder.user_id, holder.created_at, holder.id)
+          FROM (
+            SELECT 0 AS rank, NULL::timestamptz AS shared_at, NULL::text AS shared_with,
+              k.user_id, k.created_at, k.id, k.key_text
+            FROM iam.ssh_public_keys AS k
+            WHERE k.user_id = c.owner_id
+            UNION ALL
+            SELECT 1, share.created_at, sharee.username,
+              k.user_id, k.created_at, k.id, k.key_text
+            FROM control.container_shares AS share
+            JOIN iam.users AS sharee ON sharee.id = share.user_id AND sharee.status = 'active'
+            JOIN iam.ssh_public_keys AS k ON k.user_id = share.user_id
+            WHERE share.container_id = c.id
+          ) AS holder
+        )`.as('authorized_keys'))
       .select((expression) => expression
         .selectFrom('control.container_network_claims as n')
         .select('n.address')
@@ -251,7 +279,7 @@ export class ContainerReconcileStore {
           ? row.dns_servers.filter((entry): entry is string => typeof entry === 'string')
           : [],
         parent_interface: row.parent_interface ?? null,
-        ssh_public_key: composeAuthorizedKeys(row.user_ssh_public_keys),
+        ssh_public_key: composeAuthorizedKeys(row.authorized_keys),
       }
       : undefined;
   }
