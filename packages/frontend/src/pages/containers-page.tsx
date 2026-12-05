@@ -76,7 +76,7 @@ export default function ContainersPage() {
       </QueryView>
       {shared.length > 0 ? (
         <section className="space-y-2" data-testid="shared-containers">
-          <h2 className="text-sm font-medium text-muted-foreground">共享给我的 · {shared.length} 个</h2>
+          <h2 className="text-sm font-medium text-muted-foreground">分享给我的 · {shared.length} 个</h2>
           <ContainerList containers={shared} showOwner onAction={onPowerAction} />
         </section>
       ) : null}

@@ -68,16 +68,11 @@ export function SharesPanel({ container, scope }: { container: ContainerDto; sco
   });
   const shares = query.data ?? [];
   const full = shares.length >= MAX_CONTAINER_SHARES;
-  const owner = container.ownerDisplayName ?? container.ownerName ?? '所有者';
-  // A user admin (`scope=all`) manages someone else's container: say whose.
-  const yours = scope === 'all' ? '所有者' : '你';
   return (
     <SectionCard
       title="分享"
       testId="container-shares"
-      description={shared
-        ? `${owner} 把这个容器分享给了你：可打开控制台、用自己的 SSH 公钥登录和修复 SSH；电源、规格、存储等设置只有所有者能改。`
-        : `被分享的用户以 root 进入容器（控制台，或用自己的 SSH 公钥登录），能读写容器里的全部数据，包括自动挂载到其中的${yours}的数据盘与共享存储；电源、规格、存储等设置仍只有${yours}能改。容器占用${yours}的授权。`}
+      description={shared ? '可使用控制台、SSH 登录和修复 SSH。' : undefined}
       actions={shared ? (
         me ? (
           <Button
@@ -105,7 +100,7 @@ export function SharesPanel({ container, scope }: { container: ContainerDto; sco
     >
       <QueryView query={query} resourceName="分享" loadingLabel="加载分享..." showEmpty={false}>
         {(rows) => rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">还没有分享给任何人</p>
+          <p className="text-sm text-muted-foreground">暂无分享</p>
         ) : (
           <ul className="divide-y rounded-md border" data-testid="share-list">
             {rows.map((share) => (
@@ -142,10 +137,10 @@ export function SharesPanel({ container, scope }: { container: ContainerDto; sco
       ) : null}
       <ConfirmDialog
         open={removing !== null}
-        title={leaving ? '退出分享' : '取消分享'}
+        title={leaving ? '退出分享？' : '取消分享？'}
         description={leaving
-          ? `退出后你将无法再访问 ${container.name}，已打开的控制台与 SSH 连接会断开。`
-          : <>取消后 {removing ? personLabel(removing) : null} 将无法再访问 {container.name}，其公钥会从容器中移除，已打开的控制台与 SSH 连接会断开。</>}
+          ? `将退出「${container.name}」的分享，并断开你在其上的控制台和 SSH 连接。`
+          : `将取消对「${removing?.displayName ?? ''}」的分享，从容器移除其公钥并断开其控制台和 SSH 连接。`}
         confirmLabel={leaving ? '退出' : '取消分享'}
         cancelLabel="返回"
         pendingLabel="处理中…"
@@ -202,7 +197,7 @@ function AddShareDialog({
         <DialogHeader>
           <DialogTitle>添加分享</DialogTitle>
           <DialogDescription>
-            按用户名或显示名搜索平台上的用户。对方将以 root 进入容器，可读写其中的全部数据，包括挂载的数据盘与共享存储。
+            按用户名或显示名搜索。对方以 root 登录，可读写挂载的数据盘与共享存储。
           </DialogDescription>
         </DialogHeader>
         <div className="relative">
@@ -225,7 +220,7 @@ function AddShareDialog({
           ) : results.isError ? (
             <p className="py-6 text-center text-sm text-destructive">搜索失败</p>
           ) : candidates.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">没有匹配的用户</p>
+            <p className="py-6 text-center text-sm text-muted-foreground">暂无匹配的用户</p>
           ) : (
             <ul className="divide-y" data-testid="share-candidates">
               {candidates.map((user) => {

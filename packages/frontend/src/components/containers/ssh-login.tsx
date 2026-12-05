@@ -82,7 +82,7 @@ export function SshLoginCard({ container, scope }: { container: ContainerDto; sc
             <SshLoginTabs login={login} onOpenSetup={() => setConfigOpen(true)} />
             {sharedWithMe ? (
               <p className="text-xs text-muted-foreground" data-testid="ssh-shared-host-key-note">
-                用你自己的 SSH 公钥登录。主机证书由所有者签发：分享之前做过一次性配置的话，请按配置说明重新配置一次，否则首次连接时 SSH 会询问主机指纹。
+                使用你自己的 SSH 公钥登录；收到新分享后重新执行一次性配置。
               </p>
             ) : null}
           </>
