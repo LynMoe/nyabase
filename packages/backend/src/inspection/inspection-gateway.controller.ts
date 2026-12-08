@@ -37,7 +37,7 @@ interface GatewayResponse {
 }
 
 /** Not in the shared `AuditAction` enum (packages/common); the value is the audit row's action. */
-const INSPECTION_GATEWAY_AUDIT_ACTION = 'inspection.gateway' as AuditAction;
+const INSPECTION_GATEWAY_AUDIT_ACTION = AuditAction.InspectionGateway;
 const ROUTE_PREFIX = '/admin/inspection';
 
 /**

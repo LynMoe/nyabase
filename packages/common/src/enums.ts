@@ -272,6 +272,8 @@ export enum AuditAction {
   RetryContainerScript = 'container_script.retry',
   /** The system paused a script: its canary finished or too many runs of a version failed. */
   AutoPauseContainerScript = 'container_script.auto_pause',
+  /** An admin write forwarded to the container inspector (`/admin/inspection/*`); details carry method, path and status. */
+  InspectionGateway = 'inspection.gateway',
   CreateSharedBackend = 'shared_backend.create',
   UpdateSharedBackend = 'shared_backend.update',
   DeleteSharedBackend = 'shared_backend.delete',
