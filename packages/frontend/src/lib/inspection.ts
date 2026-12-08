@@ -107,6 +107,12 @@ export function inspectionPath(path: string, params: Record<string, string | num
   return `${INSPECTION_API}${path}${text ? `?${text}` : ''}`;
 }
 
+/** An allowed, non-grey category: the findings list hides these unless asked. */
+export function isPlainlyAllowed(kb: InspectionKbDto | undefined, id: string): boolean {
+  const category = kb?.categories.find((item) => item.id === id);
+  return category !== undefined && category.allowed && !category.grey;
+}
+
 export function categoryName(kb: InspectionKbDto | undefined, id: string): string {
   if (id === BENIGN_CATEGORY) return '良性';
   return kb?.categories.find((category) => category.id === id)?.name ?? id;

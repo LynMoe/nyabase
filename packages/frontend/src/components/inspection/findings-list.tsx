@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ScanSearch } from 'lucide-react';
 import type { InspectionFindingDto, InspectionGrade } from '@nyabase/common';
 import { useInspectionPages } from '../../hooks/use-inspection-pages.js';
-import { GRADES, GRADE_LABEL, categoryName, isUuid } from '../../lib/inspection.js';
+import { GRADES, GRADE_LABEL, categoryName, isPlainlyAllowed, isUuid } from '../../lib/inspection.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { relativeTime } from '../../lib/utils.js';
 import { Badge } from '../ui/badge.js';
@@ -63,13 +63,17 @@ export function FindingsList({
   initialCategory?: string;
 }) {
   const [activeOnly, setActiveOnly] = useState(true);
+  // Plainly allowed categories (sshd, systemd, editors…) outnumber everything else; hidden by default.
+  const [includeAllowed, setIncludeAllowed] = useState(false);
   const [grade, setGrade] = useState<string>(initialGrade ?? ALL);
   const [category, setCategory] = useState<string>(initialCategory ?? ALL);
   const [search, setSearch] = useState('');
   const kbQuery = useInspectionKb();
   const containerId = isUuid(search) ? search.trim() : undefined;
+  const pickedAllowed = category !== ALL && isPlainlyAllowed(kbQuery.data, category);
   const params = {
     active: activeOnly ? 'true' : undefined,
+    allowed: includeAllowed || pickedAllowed ? undefined : 'false',
     grade: grade === ALL ? undefined : grade,
     category: category === ALL ? undefined : category,
     containerId,
@@ -94,6 +98,10 @@ export function FindingsList({
           <Switch id="inspection-active-only" checked={activeOnly} onCheckedChange={setActiveOnly} />
           <Label htmlFor="inspection-active-only" className="text-sm font-normal">仅活跃</Label>
         </div>
+        <div className="flex h-9 items-center gap-2">
+          <Switch id="inspection-include-allowed" checked={includeAllowed} onCheckedChange={setIncludeAllowed} />
+          <Label htmlFor="inspection-include-allowed" className="text-sm font-normal">含允许类别</Label>
+        </div>
         <div className="w-40">
           <SelectField
             id="inspection-grade"
@@ -113,7 +121,7 @@ export function FindingsList({
         resourceName="发现"
         loadingLabel="加载发现..."
         showEmpty={rows.length === 0 && !query.hasNextPage}
-        empty={<EmptyState icon={ScanSearch} title="没有符合条件的发现" description="放宽筛选条件，或取消「仅活跃」。" />}
+        empty={<EmptyState icon={ScanSearch} title="没有符合条件的发现" description="放宽筛选条件，取消「仅活跃」，或打开「含允许类别」。" />}
       >
         {() => (
           <div className="space-y-3">

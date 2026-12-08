@@ -7,9 +7,11 @@ import { z } from 'zod';
  * frontend reads them. Reads need user_admin, writes admin.
  *
  *   GET    /overview                                → InspectionOverviewDto
- *   GET    /findings?active&grade&category&containerId&q&limit&cursor
+ *   GET    /findings?active&allowed&grade&category&containerId&q&limit&cursor
  *                                                   → InspectionPage<InspectionFindingDto>
  *          active=true: only active; active=false: only inactive; absent: both.
+ *          allowed=false: leave out plainly allowed categories (allowed and not grey);
+ *          allowed=true: only those; absent: both.
  *          q: case-insensitive substring of the container name or owner username.
  *   GET    /findings/:id                            → InspectionFindingDetailDto
  *   GET    /binaries?state&limit&cursor             → InspectionPage<InspectionBinaryDto>

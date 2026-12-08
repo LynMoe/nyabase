@@ -53,6 +53,7 @@ describe('FindingsList', () => {
     expect(await screen.findByText('alice-gpu-1')).toBeTruthy();
     const firstCall = get.mock.calls.map(([path]) => path).find((path) => path.includes('/findings'))!;
     expect(firstCall).toContain('active=true');
+    expect(firstCall).toContain('allowed=false');
     expect(firstCall).toContain('limit=50');
     expect(firstCall).not.toContain('cursor=');
     expect(screen.getByText('建议：告警')).toBeTruthy();
@@ -64,5 +65,16 @@ describe('FindingsList', () => {
     expect(screen.getAllByTestId('finding-row')).toHaveLength(2);
     expect(get.mock.calls.some(([path]) => path.includes('cursor=c2'))).toBe(true);
     await waitFor(() => expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull());
+  });
+
+  it('drops the allowed filter when 含允许类别 is on', async () => {
+    renderList();
+    expect(await screen.findByText('alice-gpu-1')).toBeTruthy();
+    get.mockClear();
+    fireEvent.click(screen.getByRole('switch', { name: '含允许类别' }));
+    await waitFor(() => expect(get.mock.calls.some(([path]) => path.includes('/findings'))).toBe(true));
+    const call = get.mock.calls.map(([path]) => path).find((path) => path.includes('/findings'))!;
+    expect(call).toContain('active=true');
+    expect(call).not.toContain('allowed=');
   });
 });

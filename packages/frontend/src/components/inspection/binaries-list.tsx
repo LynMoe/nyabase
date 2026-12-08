@@ -64,7 +64,7 @@ export function BinariesList() {
                         </Link>
                         <CopyShaButton sha256={binary.sha256} /></span>
                       </TableCell>
-                      <TableCell className="max-w-[16rem]">
+                      <TableCell className="min-w-[14rem] max-w-[24rem] whitespace-normal">
                         {binary.exePaths.slice(0, 2).map((path) => (
                           <div key={path} className="break-all font-mono text-xs">{path}</div>
                         ))}

@@ -174,6 +174,12 @@ describe.skipIf(!TEST_DATABASE_URL)('inspector service', () => {
       const counted = all.body.items.filter((f) => !f.allowed || f.grey);
       expect(all.body.items.some((f) => f.allowed && !f.grey)).toBe(true);
       expect(Object.values(overview.body.counts.activeFindings).reduce((a, b) => a + b, 0)).toBe(counted.length);
+      // …and so does the list with allowed=false; allowed=true is the rest.
+      const notAllowed = await ask<InspectionPage<InspectionFindingDto>>('GET', '/findings', admin, { active: 'true', allowed: 'false', limit: '200' });
+      expect(notAllowed.body.items.map((f) => f.id).sort()).toEqual(counted.map((f) => f.id).sort());
+      const onlyAllowed = await ask<InspectionPage<InspectionFindingDto>>('GET', '/findings', admin, { active: 'true', allowed: 'true', limit: '200' });
+      expect(onlyAllowed.body.items.length + notAllowed.body.items.length).toBe(all.body.items.length);
+      expect((await ask('GET', '/findings', admin, { allowed: 'yes' })).status).toBe(400);
 
       // The retried upload of an answered request is harmless.
       const again = await fetch(`${t.url}/api/sensor/artifacts/${pending.id}`, { method: 'PUT', headers: { authorization: `Bearer ${credential}` }, body: tar });

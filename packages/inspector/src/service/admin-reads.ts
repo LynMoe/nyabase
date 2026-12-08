@@ -85,6 +85,10 @@ export async function listFindings(deps: AdminDeps, query: Record<string, string
     if (query.active !== 'true' && query.active !== 'false') throw new HttpError(400, 'INVALID_QUERY', 'active must be true or false');
     filter.active = query.active === 'true';
   }
+  if (query.allowed !== undefined) {
+    if (query.allowed !== 'true' && query.allowed !== 'false') throw new HttpError(400, 'INVALID_QUERY', 'allowed must be true or false');
+    filter.allowed = query.allowed === 'true';
+  }
   if (query.grade !== undefined) {
     if (!(GRADES as readonly string[]).includes(query.grade)) throw new HttpError(400, 'INVALID_QUERY', 'grade must be definite, strong or weak');
     filter.grade = query.grade as FindingFilter['grade'];

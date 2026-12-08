@@ -22,6 +22,8 @@ export interface FindingUpsert {
 
 export interface FindingFilter {
   active?: boolean;
+  /** false: leave out plainly allowed categories (allowed, not grey); true: only those. */
+  allowed?: boolean;
   grade?: 'definite' | 'strong' | 'weak';
   category?: string;
   workloadId?: string;
@@ -70,6 +72,8 @@ export class FindingStore {
   async page(filter: FindingFilter, limit: number, cursorText?: string): Promise<{ rows: FindingRow[]; nextCursor: string | null }> {
     let query = this.db.selectFrom('findings').selectAll();
     if (filter.active !== undefined) query = query.where('active', '=', filter.active);
+    if (filter.allowed === false) query = query.where((eb) => eb.or([eb('allowed', '=', false), eb('grey', '=', true)]));
+    if (filter.allowed === true) query = query.where('allowed', '=', true).where('grey', '=', false);
     if (filter.grade) query = query.where('grade', '=', filter.grade);
     if (filter.category) query = query.where('category', '=', filter.category);
     if (filter.workloadId) query = query.where('workload_id', '=', filter.workloadId);
