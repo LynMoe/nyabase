@@ -1,0 +1,23 @@
+{
+  "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+  "size": 1000,
+  "magic": "ELF",
+  "format": "elf",
+  "elf": null,
+  "goBuildInfo": {
+    "goVersion": "go1.22",
+    "path": "github.com/fatedier/frp/cmd/frpc",
+    "mainModule": "github.com/fatedier/frp",
+    "deps": [],
+    "settings": {}
+  },
+  "rustCrates": [],
+  "packer": {
+    "upx": false,
+    "entropy": 6,
+    "maxSectionEntropy": 6
+  },
+  "yara": [],
+  "tlsh": null,
+  "notableStrings": []
+}

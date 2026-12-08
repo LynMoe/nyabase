@@ -1,0 +1,923 @@
+- id: xray-name
+  version: 1
+  kind: process
+  family: xray
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 xray / xray-core（Xray 的程序名）。
+  match: procNames(process).exists(n, n in ['xray', 'xray-core'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Xray 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: xray
+          argv:
+            - xray
+          exePath: /usr/local/bin/xray
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/xray-core
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: xray-go-main
+  version: 1
+  kind: binary
+  family: xray
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/xtls/xray-core，即该程序就是 Xray。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/xtls/xray-core' || binary.goBuildInfo.path.startsWith('github.com/xtls/xray-core/') || binary.goBuildInfo.mainModule == 'github.com/xtls/xray-core' || binary.goBuildInfo.mainModule.startsWith('github.com/xtls/xray-core/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/xtls/xray-core/cmd/main
+            mainModule: github.com/xtls/xray-core
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/xtls/xray-core
+            mainModule: github.com/xtls/xray-core
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: xray-go-dep
+  version: 1
+  kind: binary
+  family: xray
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/xtls/xray-core：程序内嵌了 Xray 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/xtls/xray-core' || d.startsWith('github.com/xtls/xray-core/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/xtls/xray-core' || d.startsWith('github.com/xtls/xray-core/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/xtls/xray-core/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: v2ray-name
+  version: 1
+  kind: process
+  family: v2ray
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 v2ray / v2ctl（V2Ray 的程序名）。
+  match: procNames(process).exists(n, n in ['v2ray', 'v2ctl'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 V2Ray 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: v2ray
+          argv:
+            - v2ray
+          exePath: /usr/local/bin/v2ray
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/v2ctl
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: v2ray-go-main
+  version: 1
+  kind: binary
+  family: v2ray
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/v2fly/v2ray-core / v2ray.com/core，即该程序就是 V2Ray。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/v2fly/v2ray-core' || binary.goBuildInfo.path.startsWith('github.com/v2fly/v2ray-core/') || binary.goBuildInfo.path == 'v2ray.com/core' || binary.goBuildInfo.path.startsWith('v2ray.com/core/') || binary.goBuildInfo.mainModule == 'github.com/v2fly/v2ray-core' || binary.goBuildInfo.mainModule.startsWith('github.com/v2fly/v2ray-core/') || binary.goBuildInfo.mainModule == 'v2ray.com/core' || binary.goBuildInfo.mainModule.startsWith('v2ray.com/core/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/v2fly/v2ray-core/cmd/main
+            mainModule: github.com/v2fly/v2ray-core
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: v2ray.com/core
+            mainModule: v2ray.com/core
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: v2ray-go-dep
+  version: 1
+  kind: binary
+  family: v2ray
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/v2fly/v2ray-core / v2ray.com/core：程序内嵌了 V2Ray 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/v2fly/v2ray-core' || d.startsWith('github.com/v2fly/v2ray-core/') || d == 'v2ray.com/core' || d.startsWith('v2ray.com/core/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/v2fly/v2ray-core' || d.startsWith('github.com/v2fly/v2ray-core/') || d == 'v2ray.com/core' || d.startsWith('v2ray.com/core/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/v2fly/v2ray-core/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: proxy-core-yara-protocols
+  version: 1
+  kind: yara
+  family: xray
+  grade: strong
+  description: 可执行文件同时含 vmess、vless、trojan、shadowsocks 等代理协议名（YARA nb_proxy_protocols），是代理内核的典型特征。
+  match: nb_proxy_protocols
+  detail: YARA 规则 nb_proxy_protocols 命中可执行文件 {binary.sha256}
+  tests:
+    positive:
+      - binary:
+          yara:
+            - nb_proxy_protocols
+    negative:
+      - binary:
+          yara:
+            - other_rule
+      - binary:
+          yara: []
+- id: sing-box-name
+  version: 1
+  kind: process
+  family: sing-box
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 sing-box（sing-box 的程序名）。
+  match: procNames(process).exists(n, n in ['sing-box'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 sing-box 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: sing-box
+          argv:
+            - sing-box
+          exePath: /usr/local/bin/sing-box
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/sing-box
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: sing-box-go-main
+  version: 1
+  kind: binary
+  family: sing-box
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/sagernet/sing-box，即该程序就是 sing-box。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/sagernet/sing-box' || binary.goBuildInfo.path.startsWith('github.com/sagernet/sing-box/') || binary.goBuildInfo.mainModule == 'github.com/sagernet/sing-box' || binary.goBuildInfo.mainModule.startsWith('github.com/sagernet/sing-box/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/sagernet/sing-box/cmd/main
+            mainModule: github.com/sagernet/sing-box
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/sagernet/sing-box
+            mainModule: github.com/sagernet/sing-box
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: sing-box-go-dep
+  version: 1
+  kind: binary
+  family: sing-box
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/sagernet/sing-box：程序内嵌了 sing-box 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/sagernet/sing-box' || d.startsWith('github.com/sagernet/sing-box/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/sagernet/sing-box' || d.startsWith('github.com/sagernet/sing-box/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/sagernet/sing-box/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: clash-name
+  version: 1
+  kind: process
+  family: clash
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 mihomo / clash-meta / clash.meta（Clash / mihomo 的程序名）。
+  match: procNames(process).exists(n, n in ['mihomo', 'clash-meta', 'clash.meta'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Clash / mihomo 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: mihomo
+          argv:
+            - mihomo
+          exePath: /usr/local/bin/mihomo
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/clash.meta
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: clash-name-generic
+  version: 1
+  kind: process
+  family: clash
+  grade: weak
+  description: 进程名 clash（名称较泛）。
+  match: procNames(process).exists(n, n in ['clash'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Clash / mihomo 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: clash
+          argv:
+            - clash
+          exePath: /usr/local/bin/clash
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/clash
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: clash-config-dir
+  version: 1
+  kind: process
+  family: clash
+  grade: strong
+  description: clash/mihomo 带 -d 配置目录或 -f 配置文件运行。
+  match: procNames(process).exists(n, n in ['clash', 'mihomo', 'clash-meta']) && process.argv.exists(a, a == '-d' || a == '-f')
+  detail: 进程 {process.comm}（pid {process.pid}）：clash/mihomo 带 -d 配置目录或 -f 配置文件运行。
+  tests:
+    positive:
+      - process:
+          comm: clash
+          argv:
+            - clash
+            - -d
+            - /root/.config/clash
+          exePath: null
+    negative:
+      - process:
+          comm: clash
+          argv:
+            - clash
+            - -v
+          exePath: null
+- id: clash-go-main
+  version: 1
+  kind: binary
+  family: clash
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/metacubex/mihomo / github.com/Dreamacro/clash，即该程序就是 Clash / mihomo。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/metacubex/mihomo' || binary.goBuildInfo.path.startsWith('github.com/metacubex/mihomo/') || binary.goBuildInfo.path == 'github.com/Dreamacro/clash' || binary.goBuildInfo.path.startsWith('github.com/Dreamacro/clash/') || binary.goBuildInfo.mainModule == 'github.com/metacubex/mihomo' || binary.goBuildInfo.mainModule.startsWith('github.com/metacubex/mihomo/') || binary.goBuildInfo.mainModule == 'github.com/Dreamacro/clash' || binary.goBuildInfo.mainModule.startsWith('github.com/Dreamacro/clash/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/metacubex/mihomo/cmd/main
+            mainModule: github.com/metacubex/mihomo
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/Dreamacro/clash
+            mainModule: github.com/Dreamacro/clash
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: clash-go-dep
+  version: 1
+  kind: binary
+  family: clash
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/metacubex/mihomo / github.com/Dreamacro/clash：程序内嵌了 Clash / mihomo 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/metacubex/mihomo' || d.startsWith('github.com/metacubex/mihomo/') || d == 'github.com/Dreamacro/clash' || d.startsWith('github.com/Dreamacro/clash/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/metacubex/mihomo' || d.startsWith('github.com/metacubex/mihomo/') || d == 'github.com/Dreamacro/clash' || d.startsWith('github.com/Dreamacro/clash/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/metacubex/mihomo/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: hysteria-name
+  version: 1
+  kind: process
+  family: hysteria
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 hysteria / hysteria2 / hysteria-linux-amd64（Hysteria 的程序名）。
+  match: procNames(process).exists(n, n in ['hysteria', 'hysteria2', 'hysteria-linux-amd64'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Hysteria 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: hysteria
+          argv:
+            - hysteria
+          exePath: /usr/local/bin/hysteria
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/hysteria-linux-amd64
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: hysteria-go-main
+  version: 1
+  kind: binary
+  family: hysteria
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/apernet/hysteria / github.com/HyNetwork/hysteria，即该程序就是 Hysteria。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/apernet/hysteria' || binary.goBuildInfo.path.startsWith('github.com/apernet/hysteria/') || binary.goBuildInfo.path == 'github.com/HyNetwork/hysteria' || binary.goBuildInfo.path.startsWith('github.com/HyNetwork/hysteria/') || binary.goBuildInfo.mainModule == 'github.com/apernet/hysteria' || binary.goBuildInfo.mainModule.startsWith('github.com/apernet/hysteria/') || binary.goBuildInfo.mainModule == 'github.com/HyNetwork/hysteria' || binary.goBuildInfo.mainModule.startsWith('github.com/HyNetwork/hysteria/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/apernet/hysteria/cmd/main
+            mainModule: github.com/apernet/hysteria
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/HyNetwork/hysteria
+            mainModule: github.com/HyNetwork/hysteria
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: hysteria-go-dep
+  version: 1
+  kind: binary
+  family: hysteria
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/apernet/hysteria / github.com/HyNetwork/hysteria：程序内嵌了 Hysteria 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/apernet/hysteria' || d.startsWith('github.com/apernet/hysteria/') || d == 'github.com/HyNetwork/hysteria' || d.startsWith('github.com/HyNetwork/hysteria/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/apernet/hysteria' || d.startsWith('github.com/apernet/hysteria/') || d == 'github.com/HyNetwork/hysteria' || d.startsWith('github.com/HyNetwork/hysteria/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/apernet/hysteria/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: hysteria-server
+  version: 1
+  kind: process
+  family: hysteria
+  category: proxy_service
+  grade: strong
+  description: hysteria server 子命令：对外提供代理服务。
+  match: procNames(process).exists(n, n.startsWith('hysteria')) && process.argv.exists(a, a == 'server')
+  detail: 进程 {process.comm}（pid {process.pid}）：hysteria server 子命令：对外提供代理服务。
+  tests:
+    positive:
+      - process:
+          comm: hysteria
+          argv:
+            - hysteria
+            - server
+            - -c
+            - config.yaml
+          exePath: null
+    negative:
+      - process:
+          comm: hysteria
+          argv:
+            - hysteria
+            - client
+            - -c
+            - config.yaml
+          exePath: null
+- id: shadowsocks-name
+  version: 1
+  kind: process
+  family: shadowsocks
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 ss-local / sslocal / ss-redir / ss-tunnel / shadowsocks2-linux / go-shadowsocks2（Shadowsocks 的程序名）。
+  match: procNames(process).exists(n, n in ['ss-local', 'sslocal', 'ss-redir', 'ss-tunnel', 'shadowsocks2-linux', 'go-shadowsocks2'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Shadowsocks 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: ss-local
+          argv:
+            - ss-local
+          exePath: /usr/local/bin/ss-local
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/go-shadowsocks2
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: shadowsocks-name-server
+  version: 1
+  kind: process
+  family: shadowsocks
+  category: proxy_service
+  grade: strong
+  description: Shadowsocks 服务端程序名（ss-server/ssserver/ss-manager）。
+  match: procNames(process).exists(n, n in ['ss-server', 'ssserver', 'ss-manager', 'ssmanager'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Shadowsocks 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: ss-server
+          argv:
+            - ss-server
+          exePath: /usr/local/bin/ss-server
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/ssmanager
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: shadowsocks-go-main
+  version: 1
+  kind: binary
+  family: shadowsocks
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/shadowsocks/go-shadowsocks2，即该程序就是 Shadowsocks。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/shadowsocks/go-shadowsocks2' || binary.goBuildInfo.path.startsWith('github.com/shadowsocks/go-shadowsocks2/') || binary.goBuildInfo.mainModule == 'github.com/shadowsocks/go-shadowsocks2' || binary.goBuildInfo.mainModule.startsWith('github.com/shadowsocks/go-shadowsocks2/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/shadowsocks/go-shadowsocks2/cmd/main
+            mainModule: github.com/shadowsocks/go-shadowsocks2
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/shadowsocks/go-shadowsocks2
+            mainModule: github.com/shadowsocks/go-shadowsocks2
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: trojan-name
+  version: 1
+  kind: process
+  family: trojan
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 trojan-go（Trojan 的程序名）。
+  match: procNames(process).exists(n, n in ['trojan-go'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Trojan 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: trojan-go
+          argv:
+            - trojan-go
+          exePath: /usr/local/bin/trojan-go
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/trojan-go
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: trojan-name-generic
+  version: 1
+  kind: process
+  family: trojan
+  grade: weak
+  description: 进程名 trojan（名称较泛）。
+  match: procNames(process).exists(n, n in ['trojan'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Trojan 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: trojan
+          argv:
+            - trojan
+          exePath: /usr/local/bin/trojan
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/trojan
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: trojan-go-main
+  version: 1
+  kind: binary
+  family: trojan
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/p4gefau1t/trojan-go，即该程序就是 Trojan。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/p4gefau1t/trojan-go' || binary.goBuildInfo.path.startsWith('github.com/p4gefau1t/trojan-go/') || binary.goBuildInfo.mainModule == 'github.com/p4gefau1t/trojan-go' || binary.goBuildInfo.mainModule.startsWith('github.com/p4gefau1t/trojan-go/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/p4gefau1t/trojan-go/cmd/main
+            mainModule: github.com/p4gefau1t/trojan-go
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/p4gefau1t/trojan-go
+            mainModule: github.com/p4gefau1t/trojan-go
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: naiveproxy-name
+  version: 1
+  kind: process
+  family: naiveproxy
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 naiveproxy（NaiveProxy 的程序名）。
+  match: procNames(process).exists(n, n in ['naiveproxy'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 NaiveProxy 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: naiveproxy
+          argv:
+            - naiveproxy
+          exePath: /usr/local/bin/naiveproxy
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/naiveproxy
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: naiveproxy-name-generic
+  version: 1
+  kind: process
+  family: naiveproxy
+  grade: weak
+  description: 进程名 naive（名称较泛）。
+  match: procNames(process).exists(n, n in ['naive'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 NaiveProxy 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: naive
+          argv:
+            - naive
+          exePath: /usr/local/bin/naive
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/naive
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: brook-name
+  version: 1
+  kind: process
+  family: brook
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 brook（Brook 的程序名）。
+  match: procNames(process).exists(n, n in ['brook'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Brook 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: brook
+          argv:
+            - brook
+          exePath: /usr/local/bin/brook
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/brook
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: brook-go-main
+  version: 1
+  kind: binary
+  family: brook
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/txthinking/brook，即该程序就是 Brook。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/txthinking/brook' || binary.goBuildInfo.path.startsWith('github.com/txthinking/brook/') || binary.goBuildInfo.mainModule == 'github.com/txthinking/brook' || binary.goBuildInfo.mainModule.startsWith('github.com/txthinking/brook/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/txthinking/brook/cmd/main
+            mainModule: github.com/txthinking/brook
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/txthinking/brook
+            mainModule: github.com/txthinking/brook
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: tuic-name
+  version: 1
+  kind: process
+  family: tuic
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 tuic-client（TUIC 的程序名）。
+  match: procNames(process).exists(n, n in ['tuic-client'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 TUIC 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: tuic-client
+          argv:
+            - tuic-client
+          exePath: /usr/local/bin/tuic-client
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/tuic-client
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tuic-name-server
+  version: 1
+  kind: process
+  family: tuic
+  category: proxy_service
+  grade: strong
+  description: TUIC 服务端程序名。
+  match: procNames(process).exists(n, n in ['tuic-server'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 TUIC 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: tuic-server
+          argv:
+            - tuic-server
+          exePath: /usr/local/bin/tuic-server
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/tuic-server
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

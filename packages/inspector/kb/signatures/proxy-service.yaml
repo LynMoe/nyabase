@@ -1,0 +1,179 @@
+- id: gost-name
+  version: 1
+  kind: process
+  family: gost
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 gost（gost 的程序名）。
+  match: procNames(process).exists(n, n in ['gost'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 gost 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: gost
+          argv:
+            - gost
+          exePath: /usr/local/bin/gost
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/gost
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: gost-listen-args
+  version: 1
+  kind: process
+  family: gost
+  grade: strong
+  description: gost 带 -L 监听参数（scheme://:端口）。
+  match: procNames(process).exists(n, n == 'gost') && process.argv.exists(a, a.startsWith('-L') && a.contains('://'))
+  detail: 进程 {process.comm}（pid {process.pid}）：gost 带 -L 监听参数（scheme://:端口）。
+  tests:
+    positive:
+      - process:
+          comm: gost
+          argv:
+            - gost
+            - -L=tcp://:1234/example.com:80
+            - -F
+            - relay+tls://x.example.com:443
+          exePath: null
+    negative:
+      - process:
+          comm: gost
+          argv:
+            - gost
+            - -V
+          exePath: null
+- id: gost-go-main
+  version: 1
+  kind: binary
+  family: gost
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/go-gost/gost / github.com/ginuerzh/gost，即该程序就是 gost。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/go-gost/gost' || binary.goBuildInfo.path.startsWith('github.com/go-gost/gost/') || binary.goBuildInfo.path == 'github.com/ginuerzh/gost' || binary.goBuildInfo.path.startsWith('github.com/ginuerzh/gost/') || binary.goBuildInfo.mainModule == 'github.com/go-gost/gost' || binary.goBuildInfo.mainModule.startsWith('github.com/go-gost/gost/') || binary.goBuildInfo.mainModule == 'github.com/ginuerzh/gost' || binary.goBuildInfo.mainModule.startsWith('github.com/ginuerzh/gost/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/go-gost/gost/cmd/main
+            mainModule: github.com/go-gost/gost
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/ginuerzh/gost
+            mainModule: github.com/ginuerzh/gost
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: one-api-name
+  version: 1
+  kind: process
+  family: one-api
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 one-api / new-api（one-api / new-api 的程序名）。
+  match: procNames(process).exists(n, n in ['one-api', 'new-api'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 one-api / new-api 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: one-api
+          argv:
+            - one-api
+          exePath: /usr/local/bin/one-api
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/new-api
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: one-api-go-main
+  version: 1
+  kind: binary
+  family: one-api
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/songquanpeng/one-api / github.com/Calcium-Ion/new-api，即该程序就是 one-api / new-api。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/songquanpeng/one-api' || binary.goBuildInfo.path.startsWith('github.com/songquanpeng/one-api/') || binary.goBuildInfo.path == 'github.com/Calcium-Ion/new-api' || binary.goBuildInfo.path.startsWith('github.com/Calcium-Ion/new-api/') || binary.goBuildInfo.mainModule == 'github.com/songquanpeng/one-api' || binary.goBuildInfo.mainModule.startsWith('github.com/songquanpeng/one-api/') || binary.goBuildInfo.mainModule == 'github.com/Calcium-Ion/new-api' || binary.goBuildInfo.mainModule.startsWith('github.com/Calcium-Ion/new-api/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/songquanpeng/one-api/cmd/main
+            mainModule: github.com/songquanpeng/one-api
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/Calcium-Ion/new-api
+            mainModule: github.com/Calcium-Ion/new-api
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: proxy-server-names
+  version: 1
+  kind: process
+  family: small-proxies
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 squid / tinyproxy / 3proxy / sockd / danted（常见代理服务端 的程序名）。
+  match: procNames(process).exists(n, n in ['squid', 'tinyproxy', '3proxy', 'sockd', 'danted'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 常见代理服务端 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: squid
+          argv:
+            - squid
+          exePath: /usr/local/bin/squid
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/danted
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

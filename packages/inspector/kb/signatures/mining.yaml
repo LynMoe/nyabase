@@ -1,0 +1,196 @@
+- id: xmrig-name
+  version: 1
+  kind: process
+  family: xmrig
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 xmrig / xmrig-cuda / xmr-stak / xmr-stak-cpu（XMRig 的程序名）。
+  match: procNames(process).exists(n, n in ['xmrig', 'xmrig-cuda', 'xmr-stak', 'xmr-stak-cpu'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 XMRig 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: xmrig
+          argv:
+            - xmrig
+          exePath: /usr/local/bin/xmrig
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/xmr-stak-cpu
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: lolminer-name
+  version: 1
+  kind: process
+  family: lolminer
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 lolminer（lolMiner 的程序名）。
+  match: procNames(process).exists(n, n in ['lolminer'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 lolMiner 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: lolminer
+          argv:
+            - lolminer
+          exePath: /usr/local/bin/lolminer
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/lolminer
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: t-rex-name
+  version: 1
+  kind: process
+  family: t-rex
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 t-rex（T-Rex 的程序名）。
+  match: procNames(process).exists(n, n in ['t-rex'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 T-Rex 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: t-rex
+          argv:
+            - t-rex
+          exePath: /usr/local/bin/t-rex
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/t-rex
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: gminer-name
+  version: 1
+  kind: process
+  family: gminer
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 gminer / miner（GMiner 的程序名）。
+  match: procNames(process).exists(n, n in ['gminer', 'miner'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 GMiner 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: gminer
+          argv:
+            - gminer
+          exePath: /usr/local/bin/gminer
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/miner
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: gminer-args
+  version: 1
+  kind: process
+  family: gminer
+  grade: strong
+  description: miner 程序带 --algo 与 --server/--user 参数。
+  match: procNames(process).exists(n, n in ['gminer', 'miner']) && process.argv.exists(a, a == '--algo') && process.argv.exists(a, a == '--server' || a == '--user')
+  detail: 进程 {process.comm}（pid {process.pid}）：miner 程序带 --algo 与 --server/--user 参数。
+  tests:
+    positive:
+      - process:
+          comm: miner
+          argv:
+            - miner
+            - --algo
+            - ethash
+            - --server
+            - pool.example.com:4444
+            - --user
+            - wallet
+          exePath: null
+    negative:
+      - process:
+          comm: miner
+          argv:
+            - miner
+            - --help
+          exePath: null
+- id: srbminer-name
+  version: 1
+  kind: process
+  family: srbminer
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 srbminer-multi / srbminer-mc（SRBMiner 的程序名）。
+  match: procNames(process).exists(n, n in ['srbminer-multi', 'srbminer-mc'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 SRBMiner 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: srbminer-multi
+          argv:
+            - srbminer-multi
+          exePath: /usr/local/bin/srbminer-multi
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/srbminer-mc
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: nbminer-name
+  version: 1
+  kind: process
+  family: nbminer
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 nbminer（NBMiner 的程序名）。
+  match: procNames(process).exists(n, n in ['nbminer'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 NBMiner 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: nbminer
+          argv:
+            - nbminer
+          exePath: /usr/local/bin/nbminer
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/nbminer
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

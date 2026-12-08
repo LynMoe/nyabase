@@ -7,10 +7,13 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b",
-    "test": "vitest run"
+    "test": "vitest run src",
+    "cli": "tsx src/cli.ts"
   },
   "dependencies": {
+    "@marcbachmann/cel-js": "^8.0.0",
     "@nyabase/common": "workspace:*",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -18,5 +21,8 @@
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
+  },
+  "bin": {
+    "inspector": "./dist/cli.js"
   }
 }

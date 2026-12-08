@@ -1,0 +1,968 @@
+- id: tailscale-name
+  version: 1
+  kind: process
+  family: tailscale
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 tailscaled（Tailscale 的程序名）。
+  match: procNames(process).exists(n, n in ['tailscaled'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Tailscale 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: tailscaled
+          argv:
+            - tailscaled
+          exePath: /usr/local/bin/tailscaled
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/tailscaled
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tailscale-name-cli
+  version: 1
+  kind: process
+  family: tailscale
+  grade: weak
+  description: tailscale 命令行客户端在运行（up/ssh/serve/funnel 等子命令），守护进程可能在别处。
+  match: procNames(process).exists(n, n in ['tailscale'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Tailscale 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: tailscale
+          argv:
+            - tailscale
+          exePath: /usr/local/bin/tailscale
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/tailscale
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tailscale-go-main
+  version: 1
+  kind: binary
+  family: tailscale
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 tailscale.com，即该程序就是 Tailscale。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'tailscale.com' || binary.goBuildInfo.path.startsWith('tailscale.com/') || binary.goBuildInfo.mainModule == 'tailscale.com' || binary.goBuildInfo.mainModule.startsWith('tailscale.com/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: tailscale.com/cmd/main
+            mainModule: tailscale.com
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: tailscale.com
+            mainModule: tailscale.com
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: tailscale-go-dep
+  version: 1
+  kind: binary
+  family: tailscale
+  grade: strong
+  description: Go 构建信息的依赖里有 tailscale.com：程序内嵌了 Tailscale 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'tailscale.com' || d.startsWith('tailscale.com/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'tailscale.com' || d.startsWith('tailscale.com/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - tailscale.com/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: tailscale-iface
+  version: 1
+  kind: netns
+  family: tailscale
+  grade: definite
+  description: 网络命名空间里有 tailscale0 网卡，这是 Tailscale 的专属网卡名。
+  match: netns.extraInterfaces.exists(i, i.matches('^tailscale[0-9]*$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^tailscale[0-9]*$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - tailscale0
+      - netns:
+          extraInterfaces:
+            - docker0
+            - tailscale0
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123
+- id: tailscale-listen
+  version: 1
+  kind: process
+  family: tailscale
+  grade: weak
+  description: 进程监听 udp/41641，是 tailscaled 的默认 WireGuard 端口（弱线索）。
+  match: process.listening.exists(l, l.port in [41641] && l.protocol == 'udp')
+  detail: 进程 {process.comm}（pid {process.pid}）监听 {process.listening.filter(l, l.port in [41641] && l.protocol == 'udp').map(l, l.protocol + '/' + string(l.port))}
+  tests:
+    positive:
+      - process:
+          comm: server
+          argv:
+            - server
+          exePath: null
+          listening:
+            - protocol: udp
+              address: 0.0.0.0
+              port: 41641
+    negative:
+      - process:
+          comm: server
+          argv:
+            - server
+          exePath: null
+          listening:
+            - protocol: tcp
+              address: 0.0.0.0
+              port: 8080
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tailscale-userspace
+  version: 1
+  kind: process
+  family: tailscale
+  grade: strong
+  description: 命令行带 --tun=userspace-networking 或 --socks5-server，是容器内运行 tailscaled 的典型方式。
+  match: process.argv.exists(a, a == '--tun=userspace-networking' || a.startsWith('--socks5-server=') || a.startsWith('--outbound-http-proxy-listen='))
+  detail: 进程 {process.comm}（pid {process.pid}）：命令行带 --tun=userspace-networking 或 --socks5-server，是容器内运行 tailscaled 的典型方式。
+  tests:
+    positive:
+      - process:
+          comm: tailscaled
+          argv:
+            - tailscaled
+            - --tun=userspace-networking
+            - --socks5-server=localhost:1055
+          exePath: null
+    negative:
+      - process:
+          comm: proxy
+          argv:
+            - proxy
+            - --socks5
+          exePath: null
+- id: tailscale-strings
+  version: 1
+  kind: binary
+  family: tailscale
+  grade: strong
+  description: 可执行文件里有 controlplane.tailscale.com / login.tailscale.com/a/ 这类字符串（Tailscale 的控制面或协议特征）。
+  match: binary.notableStrings.exists(s, s.contains('controlplane.tailscale.com') || s.contains('login.tailscale.com/a/'))
+  detail: 可执行文件含字符串 {binary.notableStrings.filter(s, s.contains('controlplane.tailscale.com') || s.contains('login.tailscale.com/a/'))}
+  tests:
+    positive:
+      - binary:
+          notableStrings:
+            - https://x.example/
+            - controlplane.tailscale.com/v1
+    negative:
+      - binary:
+          notableStrings:
+            - https://example.com/
+      - binary:
+          notableStrings: []
+- id: tailscale-yara-tailscale-derp
+  version: 1
+  kind: yara
+  family: tailscale
+  grade: strong
+  description: 可执行文件同时含 Tailscale 与 DERP 中继协议的特征字符串（YARA nb_tailscale_derp）。
+  match: nb_tailscale_derp
+  detail: YARA 规则 nb_tailscale_derp 命中可执行文件 {binary.sha256}
+  tests:
+    positive:
+      - binary:
+          yara:
+            - nb_tailscale_derp
+    negative:
+      - binary:
+          yara:
+            - other_rule
+      - binary:
+          yara: []
+- id: headscale-name
+  version: 1
+  kind: process
+  family: headscale
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 headscale（Headscale 的程序名）。
+  match: procNames(process).exists(n, n in ['headscale'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Headscale 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: headscale
+          argv:
+            - headscale
+          exePath: /usr/local/bin/headscale
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/headscale
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: headscale-go-main
+  version: 1
+  kind: binary
+  family: headscale
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/juanfont/headscale，即该程序就是 Headscale。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/juanfont/headscale' || binary.goBuildInfo.path.startsWith('github.com/juanfont/headscale/') || binary.goBuildInfo.mainModule == 'github.com/juanfont/headscale' || binary.goBuildInfo.mainModule.startsWith('github.com/juanfont/headscale/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/juanfont/headscale/cmd/main
+            mainModule: github.com/juanfont/headscale
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/juanfont/headscale
+            mainModule: github.com/juanfont/headscale
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: zerotier-name
+  version: 1
+  kind: process
+  family: zerotier
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 zerotier-one / zerotier-idtool（ZeroTier 的程序名）。
+  match: procNames(process).exists(n, n in ['zerotier-one', 'zerotier-idtool'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 ZeroTier 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: zerotier-one
+          argv:
+            - zerotier-one
+          exePath: /usr/local/bin/zerotier-one
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/zerotier-idtool
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: zerotier-name-cli
+  version: 1
+  kind: process
+  family: zerotier
+  grade: weak
+  description: zerotier-cli 在运行。
+  match: procNames(process).exists(n, n in ['zerotier-cli'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 ZeroTier 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: zerotier-cli
+          argv:
+            - zerotier-cli
+          exePath: /usr/local/bin/zerotier-cli
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/zerotier-cli
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: zerotier-iface
+  version: 1
+  kind: netns
+  family: zerotier
+  grade: strong
+  description: 网络命名空间里有 ZeroTier 命名规则（zt + 8–10 位字符）的网卡。
+  match: netns.extraInterfaces.exists(i, i.matches('^zt[0-9a-z]{8,10}$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^zt[0-9a-z]{8,10}$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - ztabcdefgh
+      - netns:
+          extraInterfaces:
+            - docker0
+            - ztabcdefgh
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123
+- id: zerotier-strings
+  version: 1
+  kind: binary
+  family: zerotier
+  grade: strong
+  description: 可执行文件里有 my.zerotier.com / zerotier-one 这类字符串（ZeroTier 的控制面或协议特征）。
+  match: binary.notableStrings.exists(s, s.contains('my.zerotier.com') || s.contains('zerotier-one'))
+  detail: 可执行文件含字符串 {binary.notableStrings.filter(s, s.contains('my.zerotier.com') || s.contains('zerotier-one'))}
+  tests:
+    positive:
+      - binary:
+          notableStrings:
+            - https://x.example/
+            - my.zerotier.com/v1
+    negative:
+      - binary:
+          notableStrings:
+            - https://example.com/
+      - binary:
+          notableStrings: []
+- id: netbird-name
+  version: 1
+  kind: process
+  family: netbird
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 netbird（NetBird 的程序名）。
+  match: procNames(process).exists(n, n in ['netbird'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 NetBird 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: netbird
+          argv:
+            - netbird
+          exePath: /usr/local/bin/netbird
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/netbird
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: netbird-go-main
+  version: 1
+  kind: binary
+  family: netbird
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/netbirdio/netbird，即该程序就是 NetBird。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/netbirdio/netbird' || binary.goBuildInfo.path.startsWith('github.com/netbirdio/netbird/') || binary.goBuildInfo.mainModule == 'github.com/netbirdio/netbird' || binary.goBuildInfo.mainModule.startsWith('github.com/netbirdio/netbird/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/netbirdio/netbird/cmd/main
+            mainModule: github.com/netbirdio/netbird
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/netbirdio/netbird
+            mainModule: github.com/netbirdio/netbird
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: netbird-go-dep
+  version: 1
+  kind: binary
+  family: netbird
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/netbirdio/netbird：程序内嵌了 NetBird 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/netbirdio/netbird' || d.startsWith('github.com/netbirdio/netbird/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/netbirdio/netbird' || d.startsWith('github.com/netbirdio/netbird/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/netbirdio/netbird/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: netbird-iface
+  version: 1
+  kind: netns
+  family: netbird
+  grade: weak
+  description: 网络命名空间里有 wt0 网卡，是 NetBird 的默认网卡名（弱线索）。
+  match: netns.extraInterfaces.exists(i, i.matches('^wt[0-9]+$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^wt[0-9]+$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - wt0
+      - netns:
+          extraInterfaces:
+            - docker0
+            - wt0
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123
+- id: wireguard-name
+  version: 1
+  kind: process
+  family: wireguard
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 wireguard-go / boringtun / boringtun-cli（WireGuard 的程序名）。
+  match: procNames(process).exists(n, n in ['wireguard-go', 'boringtun', 'boringtun-cli'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 WireGuard 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: wireguard-go
+          argv:
+            - wireguard-go
+          exePath: /usr/local/bin/wireguard-go
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/boringtun-cli
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: wireguard-wg-quick
+  version: 1
+  kind: process
+  family: wireguard
+  grade: strong
+  description: 运行 wg-quick 脚本（wg-quick up <接口>），用 WireGuard 配置文件拉起隧道。
+  match: process.argv.exists(a, a == 'wg-quick' || a.endsWith('/wg-quick')) && process.argv.exists(a, a == 'up' || a == 'down' || a == 'strip' || a == 'save')
+  detail: 进程 {process.comm}（pid {process.pid}）：运行 wg-quick 脚本（wg-quick up <接口>），用 WireGuard 配置文件拉起隧道。
+  tests:
+    positive:
+      - process:
+          comm: wg-quick
+          argv:
+            - bash
+            - /usr/bin/wg-quick
+            - up
+            - wg0
+          exePath: /usr/bin/bash
+          scriptPath: /usr/bin/wg-quick
+    negative:
+      - process:
+          comm: bash
+          argv:
+            - bash
+            - deploy.sh
+            - up
+          exePath: null
+- id: wireguard-go-main
+  version: 1
+  kind: binary
+  family: wireguard
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 golang.zx2c4.com/wireguard，即该程序就是 WireGuard。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'golang.zx2c4.com/wireguard' || binary.goBuildInfo.path.startsWith('golang.zx2c4.com/wireguard/') || binary.goBuildInfo.mainModule == 'golang.zx2c4.com/wireguard' || binary.goBuildInfo.mainModule.startsWith('golang.zx2c4.com/wireguard/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: golang.zx2c4.com/wireguard/cmd/main
+            mainModule: golang.zx2c4.com/wireguard
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: golang.zx2c4.com/wireguard
+            mainModule: golang.zx2c4.com/wireguard
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: wireguard-go-dep
+  version: 1
+  kind: binary
+  family: wireguard
+  grade: strong
+  description: Go 构建信息的依赖里有 golang.zx2c4.com/wireguard：程序内嵌了 WireGuard 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'golang.zx2c4.com/wireguard' || d.startsWith('golang.zx2c4.com/wireguard/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'golang.zx2c4.com/wireguard' || d.startsWith('golang.zx2c4.com/wireguard/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - golang.zx2c4.com/wireguard/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: wireguard-iface
+  version: 1
+  kind: netns
+  family: wireguard
+  grade: weak
+  description: 网络命名空间里有 wg0 这类 WireGuard 默认命名的网卡（弱线索）。
+  match: netns.extraInterfaces.exists(i, i.matches('^wg[0-9]+$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^wg[0-9]+$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - wg0
+      - netns:
+          extraInterfaces:
+            - docker0
+            - wg0
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123
+- id: easytier-name
+  version: 1
+  kind: process
+  family: easytier
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 easytier-core / easytier-cli / easytier-web（EasyTier 的程序名）。
+  match: procNames(process).exists(n, n in ['easytier-core', 'easytier-cli', 'easytier-web'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 EasyTier 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: easytier-core
+          argv:
+            - easytier-core
+          exePath: /usr/local/bin/easytier-core
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/easytier-web
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: easytier-rust
+  version: 1
+  kind: binary
+  family: easytier
+  grade: strong
+  description: Rust panic/源码路径里出现 crate easytier / easytier-core（EasyTier）。
+  match: binary.rustCrates.exists(c, c == 'easytier' || c == 'easytier-core')
+  detail: Rust crate {binary.rustCrates.filter(c, c == 'easytier' || c == 'easytier-core')}
+  tests:
+    positive:
+      - binary:
+          rustCrates:
+            - tokio
+            - easytier
+    negative:
+      - binary:
+          rustCrates:
+            - tokio
+            - serde
+      - binary:
+          rustCrates: []
+- id: n2n-name
+  version: 1
+  kind: process
+  family: n2n
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 n2n-edge / n2n-supernode（n2n 的程序名）。
+  match: procNames(process).exists(n, n in ['n2n-edge', 'n2n-supernode'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 n2n 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: n2n-edge
+          argv:
+            - n2n-edge
+          exePath: /usr/local/bin/n2n-edge
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/n2n-supernode
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: n2n-name-generic
+  version: 1
+  kind: process
+  family: n2n
+  grade: weak
+  description: 进程名 edge/supernode，可能是 n2n，名称较泛。
+  match: procNames(process).exists(n, n in ['edge', 'supernode'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 n2n 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: edge
+          argv:
+            - edge
+          exePath: /usr/local/bin/edge
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/supernode
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: n2n-edge-args
+  version: 1
+  kind: process
+  family: n2n
+  grade: strong
+  description: edge 带 -c 社区名与 -l 超级节点地址，是 n2n edge 的典型调用。
+  match: procNames(process).exists(n, n in ['edge', 'n2n-edge']) && process.argv.exists(a, a == '-c') && process.argv.exists(a, a == '-l')
+  detail: 进程 {process.comm}（pid {process.pid}）：edge 带 -c 社区名与 -l 超级节点地址，是 n2n edge 的典型调用。
+  tests:
+    positive:
+      - process:
+          comm: edge
+          argv:
+            - edge
+            - -c
+            - mynet
+            - -k
+            - secret
+            - -a
+            - 10.0.0.2
+            - -l
+            - sn.example.org:7654
+          exePath: null
+    negative:
+      - process:
+          comm: edge
+          argv:
+            - edge
+            - --version
+          exePath: null
+- id: nebula-name
+  version: 1
+  kind: process
+  family: nebula
+  grade: weak
+  description: 进程名 nebula（名称较泛）。
+  match: procNames(process).exists(n, n in ['nebula'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Nebula 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: nebula
+          argv:
+            - nebula
+          exePath: /usr/local/bin/nebula
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/nebula
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: nebula-config
+  version: 1
+  kind: process
+  family: nebula
+  grade: strong
+  description: nebula 带 -config 配置文件运行。
+  match: procNames(process).exists(n, n == 'nebula') && process.argv.exists(a, a == '-config' || a == '--config' || a.startsWith('-config='))
+  detail: 进程 {process.comm}（pid {process.pid}）：nebula 带 -config 配置文件运行。
+  tests:
+    positive:
+      - process:
+          comm: nebula
+          argv:
+            - nebula
+            - -config
+            - /etc/nebula/config.yml
+          exePath: null
+    negative:
+      - process:
+          comm: nebula
+          argv:
+            - nebula
+            - -version
+          exePath: null
+- id: nebula-go-main
+  version: 1
+  kind: binary
+  family: nebula
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/slackhq/nebula，即该程序就是 Nebula。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/slackhq/nebula' || binary.goBuildInfo.path.startsWith('github.com/slackhq/nebula/') || binary.goBuildInfo.mainModule == 'github.com/slackhq/nebula' || binary.goBuildInfo.mainModule.startsWith('github.com/slackhq/nebula/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/slackhq/nebula/cmd/main
+            mainModule: github.com/slackhq/nebula
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/slackhq/nebula
+            mainModule: github.com/slackhq/nebula
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: nebula-go-dep
+  version: 1
+  kind: binary
+  family: nebula
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/slackhq/nebula：程序内嵌了 Nebula 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/slackhq/nebula' || d.startsWith('github.com/slackhq/nebula/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/slackhq/nebula' || d.startsWith('github.com/slackhq/nebula/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/slackhq/nebula/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: nebula-iface
+  version: 1
+  kind: netns
+  family: nebula
+  grade: weak
+  description: 网络命名空间里有 nebula1 这类网卡（弱线索）。
+  match: netns.extraInterfaces.exists(i, i.matches('^nebula[0-9]*$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^nebula[0-9]*$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - nebula1
+      - netns:
+          extraInterfaces:
+            - docker0
+            - nebula1
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123
+- id: generic-tun-iface
+  version: 1
+  kind: netns
+  family: null
+  category: mesh_vpn
+  grade: weak
+  description: 网络命名空间里有 tun/tap 网卡：VPN、组网或透明代理都会创建，单独出现只是弱线索。
+  match: netns.extraInterfaces.exists(i, i.matches('^(tun|tap|utun)[0-9]+$'))
+  detail: 网络命名空间 {netns.inode} 中有网卡 {netns.extraInterfaces.filter(i, i.matches('^(tun|tap|utun)[0-9]+$'))}
+  tests:
+    positive:
+      - netns:
+          extraInterfaces:
+            - tun0
+      - netns:
+          extraInterfaces:
+            - docker0
+            - tun0
+    negative:
+      - netns:
+          extraInterfaces: []
+      - netns:
+          extraInterfaces:
+            - docker0
+            - veth123

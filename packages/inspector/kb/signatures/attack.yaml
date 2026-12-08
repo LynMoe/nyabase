@@ -1,0 +1,221 @@
+- id: masscan-name
+  version: 1
+  kind: process
+  family: masscan
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 masscan（masscan 的程序名）。
+  match: procNames(process).exists(n, n in ['masscan'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 masscan 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: masscan
+          argv:
+            - masscan
+          exePath: /usr/local/bin/masscan
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/masscan
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: zmap-name
+  version: 1
+  kind: process
+  family: zmap
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 zmap / zgrab2（ZMap 的程序名）。
+  match: procNames(process).exists(n, n in ['zmap', 'zgrab2'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 ZMap 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: zmap
+          argv:
+            - zmap
+          exePath: /usr/local/bin/zmap
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/zgrab2
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: nmap-name
+  version: 1
+  kind: process
+  family: nmap
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 nmap（nmap 的程序名）。
+  match: procNames(process).exists(n, n in ['nmap'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 nmap 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: nmap
+          argv:
+            - nmap
+          exePath: /usr/local/bin/nmap
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/nmap
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: hydra-name
+  version: 1
+  kind: process
+  family: hydra
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 hydra / ncrack / patator（hydra / 暴力破解 的程序名）。
+  match: procNames(process).exists(n, n in ['hydra', 'ncrack', 'patator'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 hydra / 暴力破解 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: hydra
+          argv:
+            - hydra
+          exePath: /usr/local/bin/hydra
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/patator
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: hydra-name-generic
+  version: 1
+  kind: process
+  family: hydra
+  grade: weak
+  description: 进程名 medusa（名称较泛）。
+  match: procNames(process).exists(n, n in ['medusa'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 hydra / 暴力破解 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: medusa
+          argv:
+            - medusa
+          exePath: /usr/local/bin/medusa
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/medusa
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: pentest-tools-name
+  version: 1
+  kind: process
+  family: pentest-tools
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 msfconsole / msfvenom / msfrpcd（渗透测试工具 的程序名）。
+  match: procNames(process).exists(n, n in ['msfconsole', 'msfvenom', 'msfrpcd'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 渗透测试工具 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: msfconsole
+          argv:
+            - msfconsole
+          exePath: /usr/local/bin/msfconsole
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/msfrpcd
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: pentest-hping3
+  version: 1
+  kind: process
+  family: pentest-tools
+  grade: weak
+  description: hping3 可用于探测也可用于洪泛。
+  match: procNames(process).exists(n, n in ['hping3'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 渗透测试工具 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: hping3
+          argv:
+            - hping3
+          exePath: /usr/local/bin/hping3
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/hping3
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: pentest-sqlmap
+  version: 1
+  kind: process
+  family: pentest-tools
+  grade: strong
+  description: 运行 sqlmap 脚本。
+  match: process.argv.exists(a, a == 'sqlmap' || a.endsWith('/sqlmap') || a.endsWith('/sqlmap.py') || a == 'sqlmap.py')
+  detail: 进程 {process.comm}（pid {process.pid}）：运行 sqlmap 脚本。
+  tests:
+    positive:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - /opt/sqlmap/sqlmap.py
+            - -u
+            - http://t
+          exePath: /usr/bin/python3
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
