@@ -78,3 +78,9 @@ ssh:
   proxySnapshotStaleMs: 300000
   # Days of SSH connection history kept in detail (older is folded per day).
   proxyHistoryRetentionDays: 90
+
+inspector:
+  # Optional. Bearer token of the container inspector (packages/inspector), which
+  # connects in to /ws/inspector. Empty leaves inspection off. Generate with:
+  #   openssl rand -hex 32
+  token: ""

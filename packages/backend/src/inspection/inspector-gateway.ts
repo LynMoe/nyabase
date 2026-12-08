@@ -25,6 +25,7 @@ import {
 } from '@nyabase/common';
 import { ProxyControlHeartbeat } from '../proxy-snapshots/proxy-control-heartbeat.js';
 import { ProxySnapshotNotifierService } from '../proxy-snapshots/proxy-snapshot-notifier.service.js';
+import { NyabaseConfigService } from '../platform/config/nyabase-config.service.js';
 import { configuredProxyTokenDigest, hasValidBearerToken } from '../platform/proxy-bearer-auth.js';
 import { InspectionInventoryService } from './inspection-inventory.service.js';
 
@@ -71,7 +72,7 @@ function unavailable(message: string): ServiceUnavailableException {
 
 /**
  * The container inspector's control link. The inspector connects in (the
- * Backend never connects out) with `Authorization: Bearer <INSPECTOR_TOKEN>`;
+ * Backend never connects out) with `Authorization: Bearer <inspector.token>`;
  * without a configured token the endpoint is closed and the gateway answers
  * 503. Over the link the Backend sends the inventory and forwards the admin
  * API; it never interprets what the inspector answers.
@@ -97,11 +98,12 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly inventory: InspectionInventoryService,
     private readonly notifier: ProxySnapshotNotifierService,
+    config: NyabaseConfigService,
   ) {
-    const token = (process.env.INSPECTOR_TOKEN ?? '').trim();
+    const token = config.get<string>('inspector.token');
     this.expectedTokenDigest = token === ''
       ? null
-      : configuredProxyTokenDigest(token, 'INSPECTOR_TOKEN');
+      : configuredProxyTokenDigest(token, 'inspector.token');
   }
 
   /** Whether an inspector token is configured; without one the module is inert. */
@@ -137,7 +139,7 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
     this.wss.on('connection', (ws) => this.accept(ws));
     this.logger.log(this.enabled
       ? `Inspector control link ready at ${INSPECTION_CONTROL_PATH}`
-      : 'INSPECTOR_TOKEN is not set: the inspector control link and gateway are off');
+      : 'inspector.token (INSPECTOR_TOKEN) is not set: the inspector control link and gateway are off');
   }
 
   async onModuleDestroy(): Promise<void> {

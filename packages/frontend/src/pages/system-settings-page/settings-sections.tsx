@@ -197,6 +197,7 @@ const GROUP_LABELS: Record<string, string> = {
   ssh: 'SSH 代理',
   containers: '容器统一限制',
   containerScripts: '容器脚本',
+  inspector: '容器巡查',
 };
 
 const FIELD_LABELS: Record<string, { label: string; description?: string }> = {
@@ -274,6 +275,10 @@ const FIELD_LABELS: Record<string, { label: string; description?: string }> = {
   },
   'ssh.proxyToken': {
     label: 'SSH 代理令牌',
+  },
+  'inspector.token': {
+    label: '巡查器令牌',
+    description: '容器巡查器连接 /ws/inspector 用；为空时巡查功能关闭',
   },
   'ssh.proxyHostSuffix': {
     label: '容器主机名后缀',

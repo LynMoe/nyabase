@@ -38,10 +38,10 @@ interface Harness {
 }
 
 let harness: Harness;
+const config = (token: string) => ({ get: (key: string) => (key === 'inspector.token' ? token : undefined) }) as never;
 const sockets: WebSocket[] = [];
 
 async function start(): Promise<Harness> {
-  process.env.INSPECTOR_TOKEN = TOKEN;
   const read = vi.fn<() => Promise<InspectionInventorySnapshot>>(() => Promise.resolve(snapshot('a')));
   const listeners = new Map<string, (reason: string) => Promise<void>>();
   const gateway = new InspectorGateway(
@@ -50,6 +50,7 @@ async function start(): Promise<Harness> {
       listeners.set(channel, listener);
       return () => listeners.delete(channel);
     } } as never,
+    config(TOKEN),
   );
   gateway.onModuleInit();
   const server = http.createServer();
@@ -114,7 +115,6 @@ afterEach(async () => {
   for (const ws of sockets.splice(0)) ws.terminate();
   await harness.gateway.onModuleDestroy();
   await new Promise<void>((resolve) => harness.server.close(() => resolve()));
-  delete process.env.INSPECTOR_TOKEN;
 });
 
 describe('InspectorGateway link', () => {
@@ -124,8 +124,7 @@ describe('InspectorGateway link', () => {
   });
 
   it('is inert without a token: 503 on upgrade and on the gateway', async () => {
-    delete process.env.INSPECTOR_TOKEN;
-    const gateway = new InspectorGateway({ read: vi.fn() } as never, { register: () => () => undefined } as never);
+    const gateway = new InspectorGateway({ read: vi.fn() } as never, { register: () => () => undefined } as never, config(''));
     const server = http.createServer();
     gateway.attachToHttpServer(server);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

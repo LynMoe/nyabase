@@ -414,7 +414,7 @@ lab 场景 API 测试，不在 CI 里跑；CI 只跑 `pnpm e2e:check`（e2e 包 
 - **管理网关**：`/api/admin/inspection/*` 原样转发给巡查器（`inspection-gateway.controller.ts`），Backend 不解释路径、类别或 body。角色用 common 的 `inspectionGatewayMinimumRole`（GET user_admin，其余 admin），
   `http-api-roles.contract.test.ts` 固定。非 GET 写审计 `inspection.gateway`（方法、路径、应答状态；GET 不审计；失败也记）。无巡查器 503 `INSPECTOR_UNAVAILABLE`，超时 504 `INSPECTOR_TIMEOUT`（`INSPECTION_GATEWAY_TIMEOUT_MS`）。
   `/admin/*` 路由对代操作的普通用户是 403，所以代操作请求到不了网关（`caller.impersonatorId` 仍照实转发）。
-- **没有 `INSPECTOR_TOKEN` 时整个模块惰性**：升级请求 503，网关 503。令牌只读环境变量（`INSPECTOR_TOKEN`，格式同代理令牌），没有 YAML 键。
+- **没有 `inspector.token` 时整个模块惰性**：升级请求 503，网关 503。令牌是 common 配置定义里的 `inspector.token`（环境变量 `INSPECTOR_TOKEN`，格式同代理令牌，机密、不可在线编辑），默认空。
 - P0 没有 hold、没有执行动作；其他模块不得 import `inspection/`（它只依赖 platform / iam / proxy-snapshots / incus / containers 的纯函数）。
 
 ## 容器资源与漂移
