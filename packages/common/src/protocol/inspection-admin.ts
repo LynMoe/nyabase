@@ -82,6 +82,7 @@ export interface InspectionOverviewDto {
   counts: {
     workloads: number;
     processes: number;
+    /** Active findings of prohibited and grey categories (plainly allowed ones are left out). */
     activeFindings: Record<InspectionGrade, number>;
     /** Active prohibited findings (allowed and grey categories excluded) by category id. */
     prohibitedByCategory: Record<string, number>;

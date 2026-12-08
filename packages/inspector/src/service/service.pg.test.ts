@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
-import { Role, type InspectionFindingDto, type InspectionPage, type InspectionBinaryDto, type SensorReportResponse } from '@nyabase/common';
+import { Role, type InspectionFindingDto, type InspectionPage, type InspectionBinaryDto, type InspectionOverviewDto, type SensorReportResponse } from '@nyabase/common';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CONTAINER_ALICE, SERVER_A, TEST_DATABASE_URL, caller, createTestDatabase, fixtureInventory, fixtureSnapshot, gatewayRequest, makeTar, post, sha256, startTestApp,
@@ -167,6 +167,13 @@ describe.skipIf(!TEST_DATABASE_URL)('inspector service', () => {
       const detail = await ask<{ evidence: unknown[]; processes: { comm: string }[] }>('GET', `/findings/${tunnel?.id}`);
       expect(detail.body.evidence.length).toBeGreaterThan(0);
       expect(detail.body.processes.map((p) => p.comm)).toContain('frpc');
+
+      // Overview counts leave plainly allowed categories (weak devtools noise) out.
+      const overview = await ask<InspectionOverviewDto>('GET', '/overview', admin);
+      const all = await ask<InspectionPage<InspectionFindingDto>>('GET', '/findings', admin, { active: 'true', limit: '200' });
+      const counted = all.body.items.filter((f) => !f.allowed || f.grey);
+      expect(all.body.items.some((f) => f.allowed && !f.grey)).toBe(true);
+      expect(Object.values(overview.body.counts.activeFindings).reduce((a, b) => a + b, 0)).toBe(counted.length);
 
       // The retried upload of an answered request is harmless.
       const again = await fetch(`${t.url}/api/sensor/artifacts/${pending.id}`, { method: 'PUT', headers: { authorization: `Bearer ${credential}` }, body: tar });

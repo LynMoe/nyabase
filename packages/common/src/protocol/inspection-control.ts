@@ -6,7 +6,8 @@ import { MAX_CONTAINER_SHARES } from '../constants.js';
  * Inspector ↔ Backend control link (design doc, 接口契约 / 清单 + 管理网关).
  * The inspector connects out to the Backend, like the SSH and HTTP proxies:
  *   wss://<backend>/ws/inspector   header `Authorization: Bearer <INSPECTOR_TOKEN>`
- * Frames are JSON `{ ts, kind, payload }`, at most INSPECTION_CONTROL_MAX_FRAME_BYTES.
+ * Frames are JSON `{ ts, kind, payload }` (`ts`: sender's clock, epoch milliseconds as a
+ * number; informational only), at most INSPECTION_CONTROL_MAX_FRAME_BYTES.
  * Liveness uses WebSocket ping/pong on both ends.
  *
  * inspector → Backend

@@ -86,7 +86,9 @@ export class FindingStore {
 
   async activeCounts(): Promise<{ byGrade: Record<'definite' | 'strong' | 'weak', number>; prohibitedByCategory: Record<string, number> }> {
     const byGrade = { definite: 0, strong: 0, weak: 0 };
-    for (const r of await this.db.selectFrom('findings').select('grade').select((eb) => eb.fn.countAll<number>().as('n')).where('active', '=', true).groupBy('grade').execute()) {
+    // Allowed (non-grey) categories explain things away; counting them would bury what needs a look.
+    for (const r of await this.db.selectFrom('findings').select('grade').select((eb) => eb.fn.countAll<number>().as('n')).where('active', '=', true)
+      .where((eb) => eb.or([eb('allowed', '=', false), eb('grey', '=', true)])).groupBy('grade').execute()) {
       byGrade[r.grade] = Number(r.n);
     }
     const prohibitedByCategory: Record<string, number> = {};
