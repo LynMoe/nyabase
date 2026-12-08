@@ -21,5 +21,8 @@ export * from './protocol/firewall.js';
 export * from './protocol/container-scripts.js';
 export * from './protocol/agent-rejections.js';
 export * from './protocol/inspection-observation.js';
+export * from './protocol/inspection-sensor.js';
+export * from './protocol/inspection-control.js';
+export * from './protocol/inspection-admin.js';
 export * from './gpu/index.js';
 export * from './node-metric-catalog.js';

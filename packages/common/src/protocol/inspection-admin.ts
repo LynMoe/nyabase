@@ -1,0 +1,223 @@
+import { z } from 'zod';
+
+/*
+ * Admin API of the inspector, reached through the Backend gateway
+ * (`/api/admin/inspection/*` → control link → inspector; see
+ * inspection-control.ts). The inspector answers with these DTOs; the
+ * frontend reads them. Reads need user_admin, writes admin.
+ *
+ *   GET    /overview                                → InspectionOverviewDto
+ *   GET    /findings?active&grade&category&containerId&limit&cursor
+ *                                                   → InspectionPage<InspectionFindingDto>
+ *   GET    /findings/:id                            → InspectionFindingDetailDto
+ *   GET    /binaries?state&limit&cursor             → InspectionPage<InspectionBinaryDto>
+ *   GET    /binaries/:sha256                        → InspectionBinaryDetailDto
+ *   PUT    /binaries/:sha256/verdict                zPutInspectionVerdictRequest → InspectionBinaryDto
+ *   DELETE /binaries/:sha256/verdict                (human verdict only) → InspectionBinaryDto
+ *   POST   /binaries/:sha256/investigate            → 202 { queued: true }
+ *   GET    /knowledge-base                          → InspectionKbDto
+ *   GET    /sensors                                 → InspectionSensorDto[]
+ *   POST   /sensor-enrollments                      zCreateSensorEnrollmentRequest → InspectionSensorEnrollmentDto
+ *   DELETE /sensors/:id                             → 204
+ *
+ * Everything shown here is already redacted at the sensor (argv secrets) and
+ * never includes environment variables or file contents.
+ */
+
+export type InspectionGrade = 'definite' | 'strong' | 'weak';
+export type InspectionEvidenceSource = 'kb' | 'signature' | 'static' | 'traffic' | 'model' | 'human';
+export type InspectionDisposition = 'ignore' | 'record' | 'alert' | 'notify' | 'restrict' | 'stop';
+
+export interface InspectionPage<T> {
+  items: T[];
+  /** Opaque; pass back as `cursor` for the next page, null on the last page. */
+  nextCursor: string | null;
+}
+
+export interface InspectionSensorDto {
+  id: string;
+  serverId: string;
+  /** From the Backend inventory; null when the server is gone. */
+  serverName: string | null;
+  hostname: string;
+  sensorVersion: string;
+  enrolledAt: string;
+  lastReportAt: string | null;
+  lastSnapshotAt: string | null;
+  /** Snapshots the sensor dropped from its outbox in its current run. */
+  dropped: number;
+  /** online: reported within 3 report intervals; stale: later than that; never: no report yet. */
+  state: 'online' | 'stale' | 'never';
+}
+
+export interface InspectionSensorEnrollmentDto {
+  /** Shown once: `nyie.<id>.<secret>`. */
+  token: string;
+  expiresAt: string;
+  /** Ready-to-run install hint with the token filled in. */
+  command: string;
+}
+
+export const zCreateSensorEnrollmentRequest = z.object({
+  serverId: z.string().uuid(),
+}).strict();
+export type CreateSensorEnrollmentRequest = z.infer<typeof zCreateSensorEnrollmentRequest>;
+
+export interface InspectionOverviewDto {
+  mode: 'shadow';
+  kbVersion: string;
+  /** When the Backend inventory was last received; null if never. */
+  inventoryAt: string | null;
+  sensors: InspectionSensorDto[];
+  counts: {
+    workloads: number;
+    processes: number;
+    activeFindings: Record<InspectionGrade, number>;
+    /** Active prohibited findings (allowed and grey categories excluded) by category id. */
+    prohibitedByCategory: Record<string, number>;
+    undecidedBinaries: number;
+    artifactsPending: number;
+  };
+}
+
+/** A workload as the inventory knows it; null fields when the container is unknown or gone. */
+export interface InspectionWorkloadRefDto {
+  /** `nyabase:<containerId>`. */
+  workloadId: string;
+  containerId: string | null;
+  name: string | null;
+  serverId: string | null;
+  serverName: string | null;
+  ownerId: string | null;
+  ownerUsername: string | null;
+}
+
+export interface InspectionSubjectDto {
+  kind: 'binary' | 'script' | 'endpoint' | 'process' | 'netns';
+  key: string;
+  /** Human label, e.g. "tailscaled (pid 1988612)" or "netns 4026537982". */
+  label: string;
+}
+
+export interface InspectionFindingDto {
+  id: string;
+  workload: InspectionWorkloadRefDto;
+  subject: InspectionSubjectDto;
+  category: string;
+  categoryName: string;
+  family: string | null;
+  familyName: string | null;
+  grade: InspectionGrade;
+  allowed: boolean;
+  grey: boolean;
+  /** What the policy would do with it; shadow mode only records it. */
+  suggestedDisposition: InspectionDisposition;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  /** Seen in the latest snapshot of its host. */
+  active: boolean;
+  evidenceCount: number;
+}
+
+export interface InspectionEvidenceDto {
+  id: string;
+  category: string;
+  family: string | null;
+  grade: InspectionGrade;
+  source: InspectionEvidenceSource;
+  producer: string;
+  producerVersion: string;
+  detail: string;
+  observedAt: string;
+}
+
+export interface InspectionProcessDto {
+  pid: number;
+  startTicks: string;
+  comm: string;
+  argv: string[];
+  argvTruncated: boolean;
+  exePath: string | null;
+  exeSha256: string | null;
+  uid: number;
+  cpuSeconds: number;
+  rssBytes: number;
+  /** "tcp 0.0.0.0:7000" */
+  listening: string[];
+  /** "tcp 203.0.113.5:443 ESTABLISHED" */
+  remotes: string[];
+}
+
+export interface InspectionFindingDetailDto extends InspectionFindingDto {
+  evidence: InspectionEvidenceDto[];
+  /** Processes of the subject in the latest snapshot (empty once gone). */
+  processes: InspectionProcessDto[];
+  binary: InspectionBinaryDto | null;
+}
+
+export interface InspectionVerdictDto {
+  category: string;
+  family: string | null;
+  by: 'human' | 'image' | 'model';
+  /** Username, image id or model name. */
+  producer: string;
+  explainsProcess: boolean;
+  note: string;
+  at: string;
+}
+
+export interface InspectionBinaryFactsSummaryDto {
+  format: 'elf' | 'script' | 'other';
+  size: number;
+  static: boolean | null;
+  goPath: string | null;
+  upx: boolean;
+  yara: string[];
+}
+
+export interface InspectionBinaryDto {
+  sha256: string;
+  exePaths: string[];
+  processCount: number;
+  workloadCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  factsState: 'pending' | 'fetching' | 'analyzed' | 'unavailable';
+  facts: InspectionBinaryFactsSummaryDto | null;
+  /** The deciding verdict (human beats image); null when undecided. */
+  verdict: InspectionVerdictDto | null;
+  /** The latest model suggestion, never deciding. */
+  suggestion: InspectionVerdictDto | null;
+}
+
+export interface InspectionBinaryDetailDto extends InspectionBinaryDto {
+  /** Notable strings, Go module path and deps, libraries: the extractor's facts as JSON. */
+  factsJson: Record<string, unknown> | null;
+  workloads: InspectionWorkloadRefDto[];
+  /** Representative processes (at most 5). */
+  processes: (InspectionProcessDto & { workload: InspectionWorkloadRefDto })[];
+}
+
+export const zPutInspectionVerdictRequest = z.object({
+  /** A knowledge-base category id or "benign". */
+  category: z.string().min(1).max(64),
+  family: z.string().min(1).max(64).nullable(),
+  explainsProcess: z.boolean(),
+  note: z.string().max(2000),
+}).strict();
+export type PutInspectionVerdictRequest = z.infer<typeof zPutInspectionVerdictRequest>;
+
+export interface InspectionKbDto {
+  version: string;
+  categories: {
+    id: string;
+    name: string;
+    allowed: boolean;
+    grey: boolean;
+    defaultDisposition: InspectionDisposition;
+    description: string;
+  }[];
+  families: { id: string; category: string; name: string; aliases: string[] }[];
+  signatureCount: number;
+  endpointCount: number;
+}
