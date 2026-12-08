@@ -173,29 +173,41 @@
           comm: ssh
           argv: [ssh, -i, key, host, ls, -w]
 - id: autossh-name
-  version: 1
+  version: 2
   kind: process
   category: tunnel
   grade: strong
-  description: autossh：专门用来保活 ssh 隧道的守护程序。
-  match: procNames(process).exists(n, n == 'autossh')
-  detail: 进程 {process.comm}（pid {process.pid}）：autossh 保活隧道
+  description: autossh（保活 ssh 隧道的守护程序）带 -R（反向转发）或 -D（SOCKS 动态转发）。只有 -L（把远端服务映射到本机来访问，例如看远端的 tensorboard）不是穿透，不算。
+  match: procNames(process).exists(n, n == 'autossh') && autosshOpts(process).exists(o, o.startsWith('R=') || o.startsWith('D=') || o.startsWith('o=remoteforward=') || o.startsWith('o=dynamicforward='))
+  detail: 进程 {process.comm}（pid {process.pid}）：autossh 保活的反向 / 动态转发隧道（{autosshOpts(process)}）
   tests:
     positive:
       - process:
           comm: autossh
           argv: [autossh, -M, '0', -N, -R, '2222:localhost:22', user@203.0.113.9]
+      - process:
+          comm: autossh
+          argv: [autossh, -M0, -f, -N, -D, '1080', user@203.0.113.9]
+      - process:
+          comm: autossh
+          argv: [autossh, -M, '20000', -o, RemoteForward=8080:localhost:80, user@203.0.113.9]
     negative:
       - process:
           comm: ssh
           argv: [ssh, host]
+      - process:
+          comm: autossh
+          argv: [autossh, -M, '0', -N, -L, '6006:localhost:6006', me@lab]
+      - process:
+          comm: autossh
+          argv: [autossh, -M, '0', -N, -L, '6006:localhost:6006', me@lab, ls, -R]
 - id: sshuttle-name
-  version: 1
+  version: 2
   kind: process
   category: proxy_client
   grade: strong
-  description: sshuttle：经 ssh 把本机流量透明转发出去的 VPN 式代理（Python 脚本，进程名或脚本名为 sshuttle）。
-  match: procNames(process).exists(n, n == 'sshuttle') || process.argv.exists(a, basename(a) == 'sshuttle')
+  description: sshuttle：经 ssh 把本机流量透明转发出去的 VPN 式代理（Python 脚本）。进程名是 sshuttle，或解释器运行的脚本是 sshuttle；参数里出现这个词（pip install sshuttle、vim sshuttle）不算。
+  match: procNames(process).exists(n, n == 'sshuttle') || (process.scriptPath != null && basename(process.scriptPath) == 'sshuttle')
   detail: 进程 {process.comm}（pid {process.pid}）：sshuttle
   tests:
     positive:
@@ -205,6 +217,7 @@
       - process:
           comm: python3
           argv: [python3, /usr/local/bin/sshuttle, -r, 'user@203.0.113.9', 10.0.0.0/8]
+          scriptPath: /usr/local/bin/sshuttle
     negative:
       - process:
           comm: ssh
@@ -212,6 +225,13 @@
       - process:
           comm: python3
           argv: [python3, train.py]
+          scriptPath: train.py
+      - process:
+          comm: pip
+          argv: [pip, install, sshuttle]
+      - process:
+          comm: vim
+          argv: [vim, /usr/local/bin/sshuttle]
 - id: socat-listen-connect
   version: 1
   kind: process
@@ -276,7 +296,7 @@
   category: tunnel
   grade: weak
   description: shell 命令行里 nc 监听的输出直接接另一个 nc（nc -l … | nc host port）：简易端口中继。
-  match: process.argv.exists(a, a.matches('(^|[ ;|&])(nc|ncat|netcat)[ ][^|]*-[a-z]*l[^|]*[|][ ]*(nc|ncat|netcat)[ ]'))
+  match: process.argv.exists(a, ncPipeRelay(a))
   detail: 进程 {process.comm}（pid {process.pid}）：shell 里的 nc 管道中继
   tests:
     positive:

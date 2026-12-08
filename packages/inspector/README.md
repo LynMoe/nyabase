@@ -39,6 +39,12 @@ Rules of thumb (they come from the design and the repo's AGENTS.md):
 - The model gateway credentials are read from an env file path given on the
   command line (`.local/inspector/litellm.env`); never commit or log them.
 - Source size limits apply (800 lines a file, 150 a function).
+- Signature input is hostile (argv up to 4096 B, on a single thread): `kb-check` times every `matches('…')`
+  regex and every process signature against generated adversarial strings and fails above 50 ms
+  (`src/kb/hostile.ts`); write linear patterns or use a CEL helper (`ncPipeRelay`, `sshOpts`, `autosshOpts`).
+  The service may run the pipeline through `runPipelineBounded` (worker thread with a deadline).
+  The model's `binary_strings` tool takes a literal, case-insensitive substring, never a regex.
+- A signature naming both a family and a category must agree with the family's category (kb-check).
 
 ## Binary verdict store (the content-addressed KB)
 
@@ -50,7 +56,10 @@ earlier one for the same sha256, except that human beats image beats model whate
 
 `explainsProcess` **defaults to false**. It is true only for fixed-function binaries whose behaviour
 does not depend on argv: systemd*, cron, rsyslogd, dbus-daemon, agetty, journald, sshd,
-containerd / dockerd, udevadm and the like. Tools whose behaviour is chosen by argv or input (ssh,
+containerd / dockerd, udevadm and the like, except the argv-driven forwarders / launchers that look like them
+(`ARGV_DRIVEN_BINARIES`: docker-proxy, systemd-socket-proxyd, systemd-socket-activate, systemd-run, systemd-inhibit,
+systemd-cat, systemd-stdio-bridge, systemd-executor). Even a true verdict never settles a process that maps a library
+outside the system library directories (`LD_PRELOAD=/tmp/x.so sleep infinity`; `hasNonSystemLibrary`). Tools whose behaviour is chosen by argv or input (ssh,
 socat, nc, curl, wget, rsync, the docker CLI) and every interpreter and shell (python, node, bash,
 java, perl, ruby) are false even when they ship in the image: the binary is fine but says nothing
 about the script or command line it runs. Such a verdict only decides the binary (a finding on the
@@ -65,8 +74,8 @@ never decides). A "benign" verdict marks the processes it explains as decided wi
 
 A process is decided when it has a definite / strong finding, or a non-model verdict explains it;
 otherwise it is undecided and belongs to a group of its executable: sha256; processes without an exe
-hash (over the hash cap) group by exe path and are flagged; interpreters group by (sha256, script).
-Group keys are safe strings (`<sha256>`, `<sha256>@<script hash>` or `@inline`, `nohash:<path hash>`).
+hash (over the hash cap) group by exe path and are flagged; interpreters group by (sha256, script path: the sensor sends no script content; a binary whose facts contradict its interpreter name, i.e. Go buildinfo or a YARA hit, is a plain binary); an executable over the sensor hash cap (256 MiB) scores to the top; facts with `incomplete` stages add to the score without counting as evidence; a group shows at most one representative process per workload.
+Group keys are safe strings (`<sha256>`, `<sha256>@<script path hash>` or `@inline`, `nohash:<path hash>`).
 `report.json` carries each group with up to three representative processes, the binary facts, the
 weak evidence and a ranking score; `report.md` lists groups. `investigate` runs the model on a group:
 the bundle is the binary's facts plus the representatives, untrusted strings capped.

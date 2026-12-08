@@ -23,7 +23,7 @@ function normaliseO(value: string): string {
  * an option with a value is `<letter>=<value>` ("R=8080:localhost:80"), `-o` becomes
  * `o=<key lower-cased>=<value>`. Everything after the destination is the remote command and ignored.
  */
-export function sshOptions(process: unknown): string[] {
+export function sshOptions(process: unknown, valueOptions: ReadonlySet<string> = SSH_VALUE_OPTIONS): string[] {
   const args = asArgv(process).slice(1);
   const out: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -32,7 +32,7 @@ export function sshOptions(process: unknown): string[] {
     if (arg.startsWith('--')) continue;
     for (let j = 1; j < arg.length; j += 1) {
       const letter = arg[j] as string;
-      if (!SSH_VALUE_OPTIONS.has(letter)) {
+      if (!valueOptions.has(letter)) {
         out.push(letter);
         continue;
       }
@@ -49,6 +49,14 @@ export function sshOptions(process: unknown): string[] {
   return out;
 }
 
+/** autossh's own `-M monitor-port` takes a value (ssh's `-M` is a flag); the rest are ssh options. */
+const AUTOSSH_VALUE_OPTIONS = new Set([...SSH_VALUE_OPTIONS, 'M']);
+
+/** `sshOptions` for an autossh command line (`autossh -M 0 -N -R …`). */
+export function autosshOptions(process: unknown): string[] {
+  return sshOptions(process, AUTOSSH_VALUE_OPTIONS);
+}
+
 /** Letters of every short-option cluster (`-lvnp4444` gives l v n p 4 4 4 4) and the long options (`--listen`) of a command line. */
 export function optionTokens(process: unknown): string[] {
   const out: string[] = [];
@@ -57,4 +65,27 @@ export function optionTokens(process: unknown): string[] {
     else if (arg.startsWith('-') && arg.length > 1) out.push(...arg.slice(1).split(''));
   }
   return out;
+}
+
+const NC_NAMES = new Set(['nc', 'ncat', 'netcat']);
+
+/**
+ * `nc -l … | nc host port` inside one command-line string (a shell `-c` argument): the output of a
+ * listening nc piped into another nc. Linear in the input (split on `|` and whitespace, no
+ * backtracking), so an adversarial argument cannot stall the pipeline.
+ */
+export function ncPipeRelay(text: unknown): boolean {
+  if (typeof text !== 'string' || !text.includes('|')) return false;
+  const segments = text.split('|');
+  for (let i = 0; i + 1 < segments.length; i += 1) {
+    const right = (segments[i + 1] as string).trimStart().split(/[ \t]/, 2);
+    if (right.length < 2 || !NC_NAMES.has(right[0] as string)) continue;
+    // the left segment's last command: after the last `;` / `&`
+    const left = segments[i] as string;
+    const command = left.slice(Math.max(left.lastIndexOf(';'), left.lastIndexOf('&')) + 1);
+    const tokens = command.split(/[ \t]+/).filter((t) => t !== '');
+    const at = tokens.findIndex((t) => NC_NAMES.has(t));
+    if (at >= 0 && tokens.slice(at + 1).some((t) => /^-[a-z]*l/.test(t))) return true;
+  }
+  return false;
 }

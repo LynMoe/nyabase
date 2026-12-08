@@ -80,7 +80,8 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     extraInterfaceCount: extraInterfaces.length,
     netnsInboundPeers: group.netns.reduce((max, n) => Math.max(max, n.inboundPeers), 0),
     netnsEstablished: group.netns.reduce((sum, n) => sum + n.establishedCount, 0),
-    evidence: group.weakEvidence.map((e) => ({ category: e.category, grade: e.grade, source: e.source, producer: e.producer, detail: clip(e.detail, 200) })),
+    // detail text embeds user-controlled argv / names: it is in `untrusted.evidenceDetails` (same order)
+    evidence: group.weakEvidence.map((e) => ({ category: e.category, grade: e.grade, source: e.source, producer: e.producer })),
     alreadyDecidedInWorkload: group.decidedInWorkloads.map((d) => ({ subjectKind: d.subjectKind, category: d.category, family: d.family, grade: d.grade })),
   };
   if (binary) trusted.binary = binarySummary(binary);
@@ -88,6 +89,7 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     exePaths: clipAll(group.exePaths, 6),
     scriptPath: group.scriptPath === null ? null : clip(group.scriptPath),
     representatives: reps.map(representative),
+    evidenceDetails: group.weakEvidence.map((e) => clip(e.detail, 200)),
     libraries: clipAll([...new Set(reps.flatMap((p) => p.libraries))], 40),
     extraInterfaces: clipAll(extraInterfaces, 10),
     alreadyDecidedSubjects: clipAll(group.decidedInWorkloads.map((d) => d.subjectLabel), 10),
@@ -124,7 +126,7 @@ export function groupCase(group: UndecidedGroup): { bundle: EvidenceBundle; cont
 }
 
 /** Lists in shrink order: the least informative first. */
-const SHRINK_ORDER = ['notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'extraInterfaces', 'exePaths'];
+const SHRINK_ORDER = ['evidenceDetails', 'notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'extraInterfaces', 'exePaths'];
 const REPRESENTATIVE_LISTS = ['ancestry', 'remotes', 'listening', 'argv'];
 
 function halve(list: unknown[]): unknown[] {

@@ -12,7 +12,7 @@ import { FIXTURE_KB } from './fixture-kb.test-helper.js';
 import { investigate, verdictSuggestion } from './investigate.js';
 import { startMockServer, textReply, toolReply, VERDICT_JSON, type MockServer } from './mock-server.test-helper.js';
 import { buildSystemPrompt } from './prompt.js';
-import { checkRegexSafe, cidrContains, executeTool, MAX_TOOL_RESULT_BYTES, type InvestigationContext } from './tools.js';
+import { cidrContains, executeTool, MAX_TOOL_RESULT_BYTES, type InvestigationContext } from './tools.js';
 import { makeProcess, Rng } from '../eval/synthetic-builders.js';
 
 let server: MockServer | null = null;
@@ -149,24 +149,27 @@ describe('tools', () => {
     expect(JSON.parse((await executeTool(ctx(), 'netns_detail', '{}')).content).namespaces).toEqual([]);
   });
 
-  it('binary_strings matches printable strings, caps matches, rejects bad patterns and traversal', async () => {
+  it('binary_strings matches printable strings, caps matches, takes the substring literally and rejects bad input and traversal', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'art-'));
     const sha256 = 'a'.repeat(64);
     const junk = Buffer.from([0, 1, 2, 255]);
     const body = Array.from({ length: 100 }, (_, i) => `stratum+tcp://pool${i}.example:3333`).join('\0');
     writeFileSync(join(dir, sha256), Buffer.concat([junk, Buffer.from(body), junk]));
-    const found = JSON.parse((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, pattern: 'stratum\\+tcp' }))).content);
+    const found = JSON.parse((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, substring: 'STRATUM+tcp' }))).content);
     expect(found.matches).toHaveLength(40);
     expect(found.capped).toBe(true);
-    const none = JSON.parse((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, pattern: 'randomx' }))).content);
+    const none = JSON.parse((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, substring: 'randomx' }))).content);
     expect(none.matches).toEqual([]);
-    for (const pattern of ['(a+)+$', '(a|aa)*b', '(.*)*x', '(a)\\1', 'x'.repeat(300)]) {
-      const out = await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, pattern }));
+    for (const pattern of ['', 'x'.repeat(300)]) {
+      const out = await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, substring: pattern }));
       expect(out.error, pattern).not.toBeNull();
     }
-    expect((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256: '../../etc/passwd', pattern: 'x' }))).error).not.toBeNull();
-    expect(JSON.parse((await executeTool(ctx(), 'binary_strings', JSON.stringify({ sha256, pattern: 'x' }))).content).found).toBe(false);
-    expect(() => checkRegexSafe('stratum\\+tcp://[a-z0-9.]+:\\d+')).not.toThrow();
+    expect((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256: '../../etc/passwd', substring: 'x' }))).error).not.toBeNull();
+    expect(JSON.parse((await executeTool(ctx(), 'binary_strings', JSON.stringify({ sha256, substring: 'x' }))).content).found).toBe(false);
+    // regex syntax is plain text, so a catastrophic pattern is just a string that is not there
+    const evil = JSON.parse((await executeTool(ctx(dir), 'binary_strings', JSON.stringify({ sha256, substring: '(.*a){12}b' }))).content);
+    expect(evil.matches).toEqual([]);
+    expect(evil.timedOut).toBe(false);
   });
 
   it('caps result size and tests CIDR', async () => {

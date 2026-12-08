@@ -26,6 +26,22 @@ import type { KnowledgeBase } from './format.js';
  * signatures) is never voided by it and the processes stay undecided.
  */
 
+/**
+ * Fixed-function look-alikes that do NOT explain their processes: forwarders and launchers whose
+ * behaviour (who they connect to, what they run) is chosen by argv, although the name or package
+ * (`systemd*`, docker) suggests a fixed function. An image verdict generator must set
+ * explainsProcess = false for them.
+ */
+export const ARGV_DRIVEN_BINARIES: ReadonlySet<string> = new Set([
+  'docker-proxy', 'systemd-socket-proxyd', 'systemd-socket-activate', 'systemd-run', 'systemd-inhibit',
+  'systemd-cat', 'systemd-stdio-bridge', 'systemd-executor',
+]);
+
+/** The default explainsProcess for an image binary of this base name: fixed-function system daemons only. */
+export function explainsProcessByDefault(baseName: string): boolean {
+  return !ARGV_DRIVEN_BINARIES.has(baseName);
+}
+
 export const BENIGN_CATEGORY = 'benign';
 
 export const VerdictBy = { Human: 'human', Image: 'image', Model: 'model' } as const;

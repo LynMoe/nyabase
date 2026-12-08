@@ -17,8 +17,7 @@ export interface PipelineResult {
   report: Report;
 }
 
-/** snapshot (+ binary facts) → facts → evidence → findings → report. Deterministic given `now`. */
-export function runPipeline(input: {
+export interface PipelineInput {
   snapshot: InspectionSnapshot;
   loaded: LoadedKb;
   provider: AttributionProvider;
@@ -28,7 +27,10 @@ export function runPipeline(input: {
   extraEvidence?: Evidence[];
   /** Binary verdict store (resolved): turned into evidence, and decides the processes it explains. */
   verdicts?: ReadonlyMap<string, BinaryVerdict>;
-}): PipelineResult {
+}
+
+/** snapshot (+ binary facts) → facts → evidence → findings → report. Deterministic given `now`. */
+export function runPipeline(input: PipelineInput): PipelineResult {
   const now = input.now ?? new Date();
   const extraction = extract(input.snapshot, input.provider, input.binaryFacts);
   const evidence = [

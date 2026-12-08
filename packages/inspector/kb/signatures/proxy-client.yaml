@@ -1,31 +1,53 @@
 - id: xray-name
-  version: 1
+  version: 2
   kind: process
   family: xray
   grade: strong
-  description: 进程名、可执行文件名或 argv[0] 是 xray / xray-core（Xray 的程序名）。
-  match: procNames(process).exists(n, n in ['xray', 'xray-core'])
+  description: 进程名是 xray-core，或 xray 带 Xray-core 的参数（run、-config、-confdir、-test、x25519、uuid）。AWS X-Ray daemon（/usr/bin/xray，参数 -o -n -t -c）不是；只有名字见 xray-name-bare。
+  match: procNames(process).exists(n, (n == 'xray-core' || (n == 'xray' && process.argv.exists(a, a in ['run', '-config', '-confdir', '-test', 'x25519', 'uuid'] || a.startsWith('-config=') || a.startsWith('-confdir=')))))
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 Xray 的程序名一致
   tests:
     positive:
       - process:
           comm: xray
-          argv:
-            - xray
+          argv: [xray, run, -c, config.json]
           exePath: /usr/local/bin/xray
       - process:
+          comm: xray
+          argv: [xray, -config, /etc/xray/config.json]
+      - process:
           comm: worker
-          argv:
-            - /opt/bin/xray-core
-            - run
+          argv: [/opt/bin/xray-core, run]
           exePath: null
     negative:
       - process:
           comm: python3
-          argv:
-            - python3
-            - train.py
+          argv: [python3, train.py]
           exePath: /usr/bin/python3
+      - process:
+          comm: xray
+          argv: [/usr/bin/xray, -o, -n, us-east-1]
+          exePath: /usr/bin/xray
+      - process:
+          comm: xray
+          argv: [xray]
+- id: xray-name-bare
+  version: 1
+  kind: process
+  family: xray
+  grade: weak
+  description: 进程名是 xray（可能是 Xray 代理内核，也可能是 AWS X-Ray daemon），没有别的参数佐证。
+  match: procNames(process).exists(n, n == 'xray')
+  detail: 进程 {process.comm}（pid {process.pid}）的名称是 xray
+  tests:
+    positive:
+      - process:
+          comm: xray
+          argv: [xray]
+    negative:
+      - process:
+          comm: python3
+          argv: [python3, train.py]
 - id: xray-go-main
   version: 1
   kind: binary
@@ -535,9 +557,8 @@
               - github.com/spf13/cobra
             settings: {}
 - id: hysteria-server
-  version: 1
+  version: 2
   kind: process
-  family: hysteria
   category: proxy_service
   grade: strong
   description: hysteria server 子命令：对外提供代理服务。
@@ -591,9 +612,8 @@
             - train.py
           exePath: /usr/bin/python3
 - id: shadowsocks-name-server
-  version: 1
+  version: 2
   kind: process
-  family: shadowsocks
   category: proxy_service
   grade: strong
   description: Shadowsocks 服务端程序名（ss-server/ssserver/ss-manager）。
@@ -893,9 +913,8 @@
             - train.py
           exePath: /usr/bin/python3
 - id: tuic-name-server
-  version: 1
+  version: 2
   kind: process
-  family: tuic
   category: proxy_service
   grade: strong
   description: TUIC 服务端程序名。

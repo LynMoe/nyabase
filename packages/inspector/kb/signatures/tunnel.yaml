@@ -385,20 +385,26 @@
               - github.com/spf13/cobra
             settings: {}
 - id: cloudflared-strings
-  version: 1
+  version: 2
   kind: binary
   family: cloudflared
   grade: strong
-  description: 可执行文件里有 argotunnel.com / trycloudflare.com 这类字符串（cloudflared (Cloudflare Tunnel) 的控制面或协议特征）。
-  match: binary.notableStrings.exists(s, s.contains('argotunnel.com') || s.contains('trycloudflare.com'))
-  detail: 可执行文件含字符串 {binary.notableStrings.filter(s, s.contains('argotunnel.com') || s.contains('trycloudflare.com'))}
+  description: 可执行文件里有 argotunnel.com / trycloudflare.com 这类字符串（cloudflared (Cloudflare Tunnel) 的控制面或协议特征）。*.cfargotunnel.com 是 Cloudflare 的隧道 CNAME 目标，brook 等也会内嵌，不算。
+  match: binary.notableStrings.exists(s, string(s).split('cfargotunnel.com').exists(q, q.contains('argotunnel.com')) || s.contains('trycloudflare.com'))
+  detail: 可执行文件含字符串 {binary.notableStrings.filter(s, string(s).split('cfargotunnel.com').exists(q, q.contains('argotunnel.com')) || s.contains('trycloudflare.com'))}
   tests:
     positive:
+      - binary:
+          notableStrings:
+            - https://update.argotunnel.comStarting
       - binary:
           notableStrings:
             - https://x.example/
             - argotunnel.com/v1
     negative:
+      - binary:
+          notableStrings:
+            - 'ecision func: %wcert_ocsp_revoked.cfargotunnel.combad key algorithmsignature exp'
       - binary:
           notableStrings:
             - https://example.com/

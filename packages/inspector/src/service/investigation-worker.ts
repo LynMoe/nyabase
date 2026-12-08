@@ -4,6 +4,7 @@ import type { LoadedKb } from '../kb/load.js';
 import { groupCase } from '../llm/bundle.js';
 import type { ChatClient } from '../llm/client.js';
 import { investigate, verdictSuggestion } from '../llm/investigate.js';
+import { isInvestigableGroup } from '../pipeline/extract.js';
 import type { UndecidedGroup } from '../pipeline/groups.js';
 import type { BinaryStore } from '../store/binaries.js';
 import { stripNul, type Db } from '../store/db.js';
@@ -106,7 +107,7 @@ export class InvestigationWorker {
       const row = await liveSnapshots(deps.db).select('host_snapshots.snapshot').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
       if (!row) continue;
       const { result } = await evaluateSnapshot(deps, zInspectionSnapshot.parse(row.snapshot), this.now());
-      const group = result.report.undecided.find((g) => g.key === sha256 && !g.interpreter);
+      const group = result.report.undecided.find((g) => g.key === sha256 && isInvestigableGroup(g));
       if (group) return group;
     }
     return null;

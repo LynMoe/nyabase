@@ -18,7 +18,7 @@ export const InvestigationTool = {
   KbSearch: 'kb_search',
   /** Static facts of a binary by sha256. */
   BinaryFacts: 'binary_facts',
-  /** Printable strings of a binary matching a regex, capped. */
+  /** Printable strings of a binary containing a literal substring (case-insensitive, not a regex), capped. */
   BinaryStrings: 'binary_strings',
   /** One process of the subject's workload with its sockets and ancestry. */
   ProcessDetail: 'process_detail',

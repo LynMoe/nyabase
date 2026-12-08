@@ -83,33 +83,55 @@
             - train.py
           exePath: /usr/bin/python3
 - id: hydra-name
-  version: 1
+  version: 2
   kind: process
   family: hydra
   grade: strong
-  description: 进程名、可执行文件名或 argv[0] 是 hydra / ncrack / patator（hydra / 暴力破解 的程序名）。
-  match: procNames(process).exists(n, n in ['hydra', 'ncrack', 'patator'])
+  description: 进程名是 ncrack / patator，或 hydra 带 THC hydra 的参数（-l/-L 用户、-P 字典、-C、-M、-x）。Ory Hydra（hydra serve all，OAuth2 服务）不是；只有名字见 hydra-name-bare。
+  match: procNames(process).exists(n, (n in ['ncrack', 'patator'] || (n == 'hydra' && process.argv.exists(a, a in ['-l', '-L', '-P', '-C', '-M', '-x']))))
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 hydra / 暴力破解 的程序名一致
   tests:
     positive:
       - process:
           comm: hydra
-          argv:
-            - hydra
+          argv: [hydra, -l, root, -P, pass.txt, 'ssh://203.0.113.9']
           exePath: /usr/local/bin/hydra
       - process:
           comm: worker
-          argv:
-            - /opt/bin/patator
-            - run
+          argv: [/opt/bin/patator, run]
           exePath: null
+      - process:
+          comm: ncrack
+          argv: [ncrack, -p, ssh, 203.0.113.9]
     negative:
       - process:
           comm: python3
-          argv:
-            - python3
-            - train.py
+          argv: [python3, train.py]
           exePath: /usr/bin/python3
+      - process:
+          comm: hydra
+          argv: [hydra, serve, all, --config, /etc/hydra.yml]
+          exePath: /usr/bin/hydra
+      - process:
+          comm: hydra
+          argv: [hydra]
+- id: hydra-name-bare
+  version: 1
+  kind: process
+  family: hydra
+  grade: weak
+  description: 进程名是 hydra（可能是 THC hydra 爆破工具，也可能是 Ory Hydra OAuth2 服务），没有别的参数佐证。
+  match: procNames(process).exists(n, n == 'hydra')
+  detail: 进程 {process.comm}（pid {process.pid}）的名称是 hydra
+  tests:
+    positive:
+      - process:
+          comm: hydra
+          argv: [hydra, serve, all]
+    negative:
+      - process:
+          comm: python3
+          argv: [python3, train.py]
 - id: hydra-name-generic
   version: 1
   kind: process
@@ -195,27 +217,32 @@
             - train.py
           exePath: /usr/bin/python3
 - id: pentest-sqlmap
-  version: 1
+  version: 2
   kind: process
   family: pentest-tools
   grade: strong
-  description: 运行 sqlmap 脚本。
-  match: process.argv.exists(a, a == 'sqlmap' || a.endsWith('/sqlmap') || a.endsWith('/sqlmap.py') || a == 'sqlmap.py')
+  description: 运行 sqlmap：进程名是 sqlmap，或解释器运行的脚本是 sqlmap.py。参数里出现 sqlmap.py（vim sqlmap.py、grep）不算。
+  match: procNames(process).exists(n, n in ['sqlmap', 'sqlmap.py']) || (process.scriptPath != null && basename(process.scriptPath) in ['sqlmap', 'sqlmap.py'])
   detail: 进程 {process.comm}（pid {process.pid}）：运行 sqlmap 脚本。
   tests:
     positive:
       - process:
           comm: python3
-          argv:
-            - python3
-            - /opt/sqlmap/sqlmap.py
-            - -u
-            - http://t
+          argv: [python3, /opt/sqlmap/sqlmap.py, -u, 'http://t']
           exePath: /usr/bin/python3
+          scriptPath: /opt/sqlmap/sqlmap.py
+      - process:
+          comm: sqlmap
+          argv: [sqlmap, -u, 'http://t']
     negative:
       - process:
           comm: python3
-          argv:
-            - python3
-            - train.py
+          argv: [python3, train.py]
           exePath: /usr/bin/python3
+          scriptPath: train.py
+      - process:
+          comm: vim
+          argv: [vim, sqlmap.py]
+      - process:
+          comm: grep
+          argv: [grep, -r, foo, /opt/sqlmap/sqlmap.py]

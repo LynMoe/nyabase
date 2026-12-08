@@ -203,11 +203,11 @@
             - --socks5
           exePath: null
 - id: tailscale-strings
-  version: 1
+  version: 2
   kind: binary
   family: tailscale
-  grade: strong
-  description: 可执行文件里有 controlplane.tailscale.com / login.tailscale.com/a/ 这类字符串（Tailscale 的控制面或协议特征）。
+  grade: weak
+  description: 可执行文件里有 controlplane.tailscale.com / login.tailscale.com/a/ 这类字符串（Tailscale 的控制面或协议特征）。mihomo、sing-box、headscale 等内嵌 tailscale 库的程序也有这些字符串，所以只是弱线索；tailscaled 由主模块判定（tailscale-go-main）。
   match: binary.notableStrings.exists(s, s.contains('controlplane.tailscale.com') || s.contains('login.tailscale.com/a/'))
   detail: 可执行文件含字符串 {binary.notableStrings.filter(s, s.contains('controlplane.tailscale.com') || s.contains('login.tailscale.com/a/'))}
   tests:
@@ -612,11 +612,11 @@
               - github.com/spf13/cobra
             settings: {}
 - id: wireguard-go-dep
-  version: 1
+  version: 2
   kind: binary
   family: wireguard
-  grade: strong
-  description: Go 构建信息的依赖里有 golang.zx2c4.com/wireguard：程序内嵌了 WireGuard 的实现（自带或二次封装）。
+  grade: weak
+  description: Go 构建信息的依赖里有 golang.zx2c4.com/wireguard：程序内嵌了 WireGuard 的实现（自带或二次封装）。frp、gost、v2ray、xray、sing-box、netbird 等代理 / 隧道程序也链接它，所以只是弱线索；独立的 wireguard-go 由主模块判定（wireguard-go-main）。
   match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'golang.zx2c4.com/wireguard' || d.startsWith('golang.zx2c4.com/wireguard/'))
   detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'golang.zx2c4.com/wireguard' || d.startsWith('golang.zx2c4.com/wireguard/'))}（主包 {binary.goBuildInfo.path}）
   tests:

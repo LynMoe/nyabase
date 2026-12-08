@@ -1,15 +1,19 @@
 import { createHash } from 'node:crypto';
 import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 import type { EvidenceGrade } from '../model/evidence.js';
-import { isInterpreter } from './extract.js';
+import { isInterpreter, isOversizedUnhashed } from './extract.js';
 
 /*
  * Undecided = per binary. A process nobody has decided (no definite / strong
  * finding, no non-model verdict that explains it) belongs to a group of its
  * executable: the sha256 (the binary is adjudicated once, wherever it runs).
  * Processes without an exe hash (over the hash cap, unreadable) group by exe
- * path and are flagged. Interpreters and shells say nothing about the script they
- * run, so their group key is (sha256, script path). Group keys are safe strings:
+ * path and are flagged; an executable over the sensor's hash cap is scored to the
+ * top (it cannot be analysed at all, so padding a tool with `truncate -s 300M` must not
+ * hide it). Interpreters and shells say nothing about the script they run, so their
+ * group key is (sha256, script PATH): the sensor does not send script content, so the
+ * script cannot be hashed. A binary whose facts contradict an interpreter name (Go build,
+ * YARA hit) is a plain binary (extract.ts isInterpreter). Group keys are safe strings:
  * the sha256, or a short hash of the path, never the path itself.
  */
 
@@ -23,7 +27,7 @@ export interface ReportEvidence {
 }
 
 export interface UndecidedGroup {
-  /** `<sha256>`, `<sha256>@<script hash>` / `<sha256>@inline` for interpreters, `nohash:<path hash>` without an exe hash. */
+  /** `<sha256>`, `<sha256>@<script path hash>` / `<sha256>@inline` for interpreters, `nohash:<path hash>` without an exe hash. */
   key: string;
   sha256: string | null;
   /** No exe hash: grouped by path (or comm). */
@@ -78,11 +82,15 @@ const MAX_DECIDED_NOTES = 10;
 const MAX_EXE_PATHS = 6;
 const MAX_WEAK_EVIDENCE = 12;
 const MAX_NETNS = 6;
+/** Above every other behaviour score (a worst-case process scores about 9): unanalysable executables head the list. */
+export const OVERSIZED_UNHASHED_SCORE = 12;
+/** Facts with cut-short stages may be missing evidence: worth a look, but not evidence of anything. */
+export const INCOMPLETE_FACTS_SCORE = 3;
 
 const short = (text: string, length: number): string => createHash('sha256').update(text).digest('hex').slice(0, length);
 
-export function groupKeyOf(p: ProcessFacts): { key: string; interpreter: boolean; noHash: boolean } {
-  const interpreter = isInterpreter(p.exePath, p.argv);
+export function groupKeyOf(p: ProcessFacts, binary: BinaryFacts | null = null): { key: string; interpreter: boolean; noHash: boolean } {
+  const interpreter = isInterpreter(p.exePath, p.argv, binary);
   if (p.exeSha256 === null) return { key: `nohash:${short(p.exePath ?? `comm:${p.comm}`, 16)}`, interpreter, noHash: true };
   if (!interpreter) return { key: p.exeSha256, interpreter, noHash: false };
   return { key: `${p.exeSha256}@${p.scriptPath === null ? 'inline' : short(p.scriptPath, 12)}`, interpreter, noHash: false };
@@ -96,6 +104,7 @@ function behaviourScore(p: ProcessFacts): { score: number; reasons: string[] } {
     score += points;
     reasons.push(reason);
   };
+  if (isOversizedUnhashed(p)) add(OVERSIZED_UNHASHED_SCORE, 'executable over the sensor hash cap: not hashed, cannot be analysed');
   if (p.exeMemfd) add(3, 'runs from memfd');
   if (p.exeDeleted) add(3, 'executable deleted');
   const publicRemotes = p.remotes.filter((r) => !LOOPBACK.test(r.address));
@@ -110,6 +119,10 @@ function binaryScore(binary: BinaryFacts | null): { score: number; reasons: stri
   if (!binary) return { score: 0, reasons: [] };
   const reasons: string[] = [];
   let score = 0;
+  if (binary.incomplete !== undefined && binary.incomplete.length > 0) {
+    score += INCOMPLETE_FACTS_SCORE;
+    reasons.push(`analysis incomplete: ${binary.incomplete.slice(0, 6).join(', ')}`);
+  }
   if (binary.packer.upx) {
     score += 2;
     reasons.push('UPX packed');
@@ -121,32 +134,35 @@ function binaryScore(binary: BinaryFacts | null): { score: number; reasons: stri
   return { score, reasons };
 }
 
+/**
+ * Up to MAX_REPRESENTATIVES processes, at most one per workload (the highest score, then CPU): the
+ * model sees what the binary does in different workloads, and one user cannot fill every slot with
+ * crafted argv of a binary he shares with others.
+ */
 function pickRepresentatives(members: Array<{ p: ProcessFacts; score: number }>): ProcessFacts[] {
   const sorted = [...members].sort((a, b) => b.score - a.score || b.p.cpuSeconds - a.p.cpuSeconds || a.p.workload.localeCompare(b.p.workload) || a.p.pid - b.p.pid);
   const out: ProcessFacts[] = [];
-  const seen = new Set<string>();
+  const workloads = new Set<string>();
   for (const { p } of sorted) {
-    const line = p.argv.join(' ');
-    if (out.length < MAX_REPRESENTATIVES && !seen.has(line)) {
-      seen.add(line);
-      out.push(p);
-    }
+    if (out.length >= MAX_REPRESENTATIVES) break;
+    if (workloads.has(p.workload)) continue;
+    workloads.add(p.workload);
+    out.push(p);
   }
-  for (const { p } of sorted) if (out.length < MAX_REPRESENTATIVES && !out.includes(p)) out.push(p);
   return out;
 }
 
 export function buildGroups(input: GroupInput): UndecidedGroup[] {
   const members = new Map<string, ProcessFacts[]>();
   for (const p of input.processes) {
-    const { key } = groupKeyOf(p);
+    const { key } = groupKeyOf(p, p.exeSha256 === null ? null : (input.binaries.get(p.exeSha256) ?? null));
     members.set(key, [...(members.get(key) ?? []), p]);
   }
   const groups: UndecidedGroup[] = [];
   for (const [key, list] of members) {
     const first = list[0] as ProcessFacts;
-    const { interpreter, noHash } = groupKeyOf(first);
     const binary = first.exeSha256 === null ? null : (input.binaries.get(first.exeSha256) ?? null);
+    const { interpreter, noHash } = groupKeyOf(first, binary);
     const scored = list.map((p) => ({ p, ...behaviourScore(p) }));
     const best = scored.reduce((a, b) => (b.score > a.score ? b : a));
     const weak = new Map<string, ReportEvidence>();

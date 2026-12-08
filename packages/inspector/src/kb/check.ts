@@ -1,6 +1,7 @@
 import type { BinaryFacts, EndpointFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 import { signatureMatchesStrict, templateErrors, compileCel, renderTemplate } from './cel.js';
 import type { KbSignature, KnowledgeBase } from './format.js';
+import { hostileTimingProblems } from './hostile.js';
 import { referenceProblems } from './load.js';
 
 /*
@@ -148,8 +149,26 @@ function allowedGradeProblems(kb: KnowledgeBase): string[] {
   return problems;
 }
 
+/**
+ * A signature that names both a family and a category must agree with the family's own category
+ * (as verdictProblems does for verdicts): a finding in category X carrying a family of category Y
+ * shows the wrong software in the report and skews the family ranking of the finding.
+ */
+export function familyCategoryProblems(kb: KnowledgeBase): string[] {
+  const families = new Map(kb.families.map((f) => [f.id, f]));
+  const problems: string[] = [];
+  for (const s of kb.signatures) {
+    if (s.family === null || s.category === null) continue;
+    const family = families.get(s.family);
+    if (family && family.category !== s.category) {
+      problems.push(`signature ${s.id}: family ${s.family} belongs to ${family.category}, not ${s.category}: give it a family of ${s.category} or no family`);
+    }
+  }
+  return problems;
+}
+
 export function checkKb(kb: KnowledgeBase): KbCheckResult {
-  const problems = [...referenceProblems(kb), ...allowedGradeProblems(kb)];
+  const problems = [...referenceProblems(kb), ...allowedGradeProblems(kb), ...familyCategoryProblems(kb), ...hostileTimingProblems(kb.signatures, (process) => completeContext('process', { process, binary: null }))];
   const rules = yaraRuleNames(kb.yara);
   let tests = 0;
   for (const signature of kb.signatures) tests += checkSignature(signature, rules, problems);

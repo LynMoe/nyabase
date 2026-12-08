@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Environment } from '@marcbachmann/cel-js';
-import { optionTokens, sshOptions } from './argv-helpers.js';
+import { autosshOptions, ncPipeRelay, optionTokens, sshOptions } from './argv-helpers.js';
 import type { KbSignature } from './format.js';
 
 /*
@@ -13,7 +13,9 @@ import type { KbSignature } from './format.js';
  *   basename(string): string   last path component
  *   procNames(process): list   lower-cased comm, executable basename, argv[0] basename
  *   sshOpts(process): list     ssh options before the destination ("N", "R=8080:h:80", "o=remoteforward=...")
+ *   autosshOpts(process): list sshOpts for autossh (`-M port` takes a value)
  *   optTokens(process): list   short-option letters and long options of the command line
+ *   ncPipeRelay(string): bool  `nc -l … | nc host port` in one command string (linear; see argv-helpers)
  */
 
 type CelProgram = (context: Record<string, unknown>) => unknown;
@@ -38,8 +40,10 @@ function createEnvironment(): Environment {
   const env = new Environment({ unlistedVariablesAreDyn: true });
   env.registerFunction('basename(string): string', basename);
   env.registerFunction('procNames(dyn): list', procNames);
-  env.registerFunction('sshOpts(dyn): list', sshOptions);
+  env.registerFunction('sshOpts(dyn): list', (process: unknown) => sshOptions(process));
+  env.registerFunction('autosshOpts(dyn): list', autosshOptions);
   env.registerFunction('optTokens(dyn): list', optionTokens);
+  env.registerFunction('ncPipeRelay(string): bool', ncPipeRelay);
   return env;
 }
 

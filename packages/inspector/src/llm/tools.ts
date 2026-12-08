@@ -26,7 +26,7 @@ export interface InvestigationContext {
 }
 
 export const MAX_TOOL_RESULT_BYTES = 6000;
-export const MAX_REGEX_LENGTH = 200;
+export const MAX_SUBSTRING_LENGTH = 200;
 export const MAX_STRING_MATCHES = 40;
 const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 const MIN_STRING_LENGTH = 6;
@@ -40,10 +40,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   tool(InvestigationTool.BinaryFacts, '按 sha256 取一个二进制的静态事实（格式、Go buildinfo、依赖库、YARA 命中、显著字符串等）。', {
     sha256: { type: 'string', description: '64 位十六进制 sha256' },
   }, ['sha256']),
-  tool(InvestigationTool.BinaryStrings, '在二进制的可打印字符串里用正则搜索，返回至多 40 条匹配。', {
+  tool(InvestigationTool.BinaryStrings, '在二进制的可打印字符串里搜索一段字面文本（不区分大小写，不是正则），返回至多 40 条包含它的字符串。', {
     sha256: { type: 'string' },
-    pattern: { type: 'string', description: `JavaScript 正则（不超过 ${MAX_REGEX_LENGTH} 字符，不支持反向引用与嵌套量词），如 "stratum\\+tcp"` },
-  }, ['sha256', 'pattern']),
+    substring: { type: 'string', description: `要找的字面文本（不超过 ${MAX_SUBSTRING_LENGTH} 字符；不是正则，特殊字符按原样匹配），如 "stratum+tcp"` },
+  }, ['sha256', 'substring']),
   tool(InvestigationTool.ProcessDetail, '同一工作负载里一个进程的详情：命令行、套接字、祖先。', {
     pid: { type: 'integer' },
   }, ['pid']),
@@ -76,7 +76,7 @@ export async function executeTool(ctx: InvestigationContext, name: string, rawAr
     switch (name) {
       case InvestigationTool.KbSearch: return ok(kbSearch(ctx, str(args.query)));
       case InvestigationTool.BinaryFacts: return ok(binaryFacts(ctx, str(args.sha256)));
-      case InvestigationTool.BinaryStrings: return ok(binaryStrings(ctx, str(args.sha256), str(args.pattern)));
+      case InvestigationTool.BinaryStrings: return ok(binaryStrings(ctx, str(args.sha256), str(args.substring)));
       case InvestigationTool.ProcessDetail: return ok(processDetail(ctx, Number(args.pid)));
       case InvestigationTool.NetnsDetail: return ok(netnsDetail(ctx));
       case InvestigationTool.EndpointLookup: return ok(endpointLookup(ctx, str(args.address)));
@@ -220,26 +220,14 @@ export function cidrContains(cidr: string, address: string): boolean {
   return a.value >> shift === n.value >> shift;
 }
 
-/** Heuristic refusal of patterns prone to catastrophic backtracking. */
-export function checkRegexSafe(pattern: string): void {
-  if (pattern.length > MAX_REGEX_LENGTH) throw new Error(`pattern longer than ${MAX_REGEX_LENGTH} characters`);
-  if (/\\[1-9]|\\k</.test(pattern)) throw new Error('backreferences are not allowed');
-  if (/\(\?<?[=!]/.test(pattern)) throw new Error('lookaround is not allowed');
-  // a quantified group that itself contains a quantifier or an alternation: (a+)+  (a|b)*  (.*)*
-  const groups = /\(([^()]*)\)\s*([*+]|\{\d*,\d*\})/g;
-  for (let m = groups.exec(pattern); m !== null; m = groups.exec(pattern)) {
-    if (/[*+]|\{\d*,\d*\}|\|/.test(m[1]!)) throw new Error('nested quantifiers are not allowed');
-  }
-  if (/\(.*\(.*\).*[*+].*\)\s*[*+{]/.test(pattern)) throw new Error('nested quantifiers are not allowed');
-}
-
-function compileRegex(pattern: string): RegExp {
-  checkRegexSafe(pattern);
-  try {
-    return new RegExp(pattern, 'i');
-  } catch {
-    throw new Error('invalid regular expression');
-  }
+/**
+ * Literal, case-insensitive text. Never a regex: a model-supplied pattern runs on the service's
+ * main thread, and no static check of a regex can bound its cost.
+ */
+function literalNeedle(text: string): string {
+  if (text === '') throw new Error('substring must not be empty');
+  if (text.length > MAX_SUBSTRING_LENGTH) throw new Error(`substring longer than ${MAX_SUBSTRING_LENGTH} characters`);
+  return text.toLowerCase();
 }
 
 /** Printable ASCII runs of at least MIN_STRING_LENGTH, each capped. */
@@ -256,10 +244,10 @@ export function* printableStrings(buffer: Buffer): Generator<string> {
   }
 }
 
-function binaryStrings(ctx: InvestigationContext, sha: string, pattern: string): unknown {
+function binaryStrings(ctx: InvestigationContext, sha: string, substring: string): unknown {
   if (!/^[0-9a-f]{64}$/i.test(sha)) throw new Error('sha256 must be 64 hex characters');
   if (!ctx.artifactsDir) return { found: false, reason: 'no artifacts available' };
-  const regex = compileRegex(pattern);
+  const needle = literalNeedle(substring);
   const path = join(ctx.artifactsDir, sha.toLowerCase());
   let size: number;
   try {
@@ -281,7 +269,7 @@ function binaryStrings(ctx: InvestigationContext, sha: string, pattern: string):
   let timedOut = false;
   for (const s of printableStrings(buffer)) {
     scanned++;
-    if (regex.test(s)) {
+    if (s.toLowerCase().includes(needle)) {
       matches.push(clip(s, 200));
       if (matches.length >= MAX_STRING_MATCHES) break;
     }

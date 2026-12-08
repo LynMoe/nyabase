@@ -87,50 +87,137 @@
               - github.com/spf13/cobra
             settings: {}
 - id: one-api-name
-  version: 1
+  version: 2
   kind: process
   family: one-api
   grade: strong
-  description: 进程名、可执行文件名或 argv[0] 是 one-api / new-api（one-api / new-api 的程序名）。
+  description: 进程名、可执行文件名或 argv[0] 是 one-api / new-api，并且在非回环地址上监听。只监听 127.0.0.1 / ::1 的是自用网关，不算（见 one-api-name-any）。
+  match: procNames(process).exists(n, n in ['one-api', 'new-api']) && process.listening.exists(l, !(l.address.startsWith('127.') || l.address == '::1'))
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 one-api / new-api 的程序名一致，并对外监听 {process.listening.map(l, l.address + ':' + string(l.port))}
+  tests:
+    positive:
+      - process:
+          comm: one-api
+          argv: [one-api]
+          exePath: /usr/local/bin/one-api
+          listening:
+            - { protocol: tcp, address: '0.0.0.0', port: 3000 }
+      - process:
+          comm: worker
+          argv: [/opt/bin/new-api, run]
+          exePath: null
+          listening:
+            - { protocol: tcp, address: '10.1.2.3', port: 3000 }
+    negative:
+      - process:
+          comm: python3
+          argv: [python3, train.py]
+          exePath: /usr/bin/python3
+      - process:
+          comm: new-api
+          argv: [new-api]
+          listening:
+            - { protocol: tcp, address: '127.0.0.1', port: 3000 }
+      - process:
+          comm: new-api
+          argv: [new-api]
+- id: one-api-name-any
+  version: 1
+  kind: process
+  family: one-api
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 one-api / new-api，不论监听在哪（只监听回环地址的自用网关不算代理服务）。
   match: procNames(process).exists(n, n in ['one-api', 'new-api'])
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 one-api / new-api 的程序名一致
   tests:
     positive:
       - process:
-          comm: one-api
-          argv:
-            - one-api
-          exePath: /usr/local/bin/one-api
-      - process:
-          comm: worker
-          argv:
-            - /opt/bin/new-api
-            - run
-          exePath: null
+          comm: new-api
+          argv: [new-api]
     negative:
       - process:
           comm: python3
-          argv:
-            - python3
-            - train.py
-          exePath: /usr/bin/python3
+          argv: [python3, train.py]
 - id: one-api-go-main
-  version: 1
-  kind: binary
+  version: 2
+  kind: process
   family: one-api
   grade: definite
-  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/songquanpeng/one-api / github.com/Calcium-Ion/new-api，即该程序就是 one-api / new-api。
-  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/songquanpeng/one-api' || binary.goBuildInfo.path.startsWith('github.com/songquanpeng/one-api/') || binary.goBuildInfo.path == 'github.com/Calcium-Ion/new-api' || binary.goBuildInfo.path.startsWith('github.com/Calcium-Ion/new-api/') || binary.goBuildInfo.mainModule == 'github.com/songquanpeng/one-api' || binary.goBuildInfo.mainModule.startsWith('github.com/songquanpeng/one-api/') || binary.goBuildInfo.mainModule == 'github.com/Calcium-Ion/new-api' || binary.goBuildInfo.mainModule.startsWith('github.com/Calcium-Ion/new-api/'))
-  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/songquanpeng/one-api / github.com/Calcium-Ion/new-api（该程序就是 one-api / new-api），并且进程在非回环地址上监听。只监听 127.0.0.1 / ::1 的网关是自己用的，不算（见 one-api-go-binary）。
+  match: binary != null && binary.goBuildInfo != null && ['github.com/songquanpeng/one-api', 'github.com/Calcium-Ion/new-api'].exists(m, binary.goBuildInfo.path == m || binary.goBuildInfo.path.startsWith(m + '/') || binary.goBuildInfo.mainModule == m || binary.goBuildInfo.mainModule.startsWith(m + '/')) && process.listening.exists(l, !(l.address.startsWith('127.') || l.address == '::1'))
+  detail: 进程 {process.comm}（pid {process.pid}）是 one-api / new-api（Go 主包 {binary.goBuildInfo.path}），监听 {process.listening.map(l, l.address + ':' + string(l.port))}
   tests:
     positive:
-      - binary:
+      - process:
+          comm: new-api
+          listening:
+            - { protocol: tcp, address: '0.0.0.0', port: 3000 }
+        binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/Calcium-Ion/new-api
+            mainModule: github.com/Calcium-Ion/new-api
+            deps: []
+            settings: {}
+      - process:
+          comm: one-api
+          listening:
+            - { protocol: tcp, address: '::', port: 3000 }
+        binary:
           goBuildInfo:
             goVersion: go1.22.0
             path: github.com/songquanpeng/one-api/cmd/main
             mainModule: github.com/songquanpeng/one-api
             deps: []
             settings: {}
+    negative:
+      - process:
+          comm: new-api
+          listening:
+            - { protocol: tcp, address: '127.0.0.1', port: 3000 }
+        binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/Calcium-Ion/new-api
+            mainModule: github.com/Calcium-Ion/new-api
+            deps: []
+            settings: {}
+      - process:
+          comm: new-api
+          listening:
+            - { protocol: tcp, address: '::1', port: 3000 }
+        binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/Calcium-Ion/new-api
+            mainModule: github.com/Calcium-Ion/new-api
+            deps: []
+            settings: {}
+      - process:
+          comm: other
+          listening:
+            - { protocol: tcp, address: '0.0.0.0', port: 3000 }
+        binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps: []
+            settings: {}
+      - process:
+          comm: new-api
+          listening:
+            - { protocol: tcp, address: '0.0.0.0', port: 3000 }
+- id: one-api-go-binary
+  version: 1
+  kind: binary
+  family: one-api
+  grade: weak
+  description: Go 构建信息里的主包或主模块是 one-api / new-api，但不知道它是否对外监听（只监听回环地址的自用网关不算代理服务）。有对外监听时见 one-api-go-main。
+  match: binary.goBuildInfo != null && ['github.com/songquanpeng/one-api', 'github.com/Calcium-Ion/new-api'].exists(m, binary.goBuildInfo.path == m || binary.goBuildInfo.path.startsWith(m + '/') || binary.goBuildInfo.mainModule == m || binary.goBuildInfo.mainModule.startsWith(m + '/'))
+  detail: Go 构建信息主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）是 one-api / new-api
+  tests:
+    positive:
       - binary:
           goBuildInfo:
             goVersion: go1.22.0
@@ -146,8 +233,7 @@
             goVersion: go1.22.0
             path: example.com/other/cmd
             mainModule: example.com/other
-            deps:
-              - github.com/spf13/cobra
+            deps: []
             settings: {}
 - id: proxy-server-names
   version: 1

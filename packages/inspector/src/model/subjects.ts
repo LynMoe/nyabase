@@ -8,7 +8,7 @@
 export const SubjectKind = {
   /** An executable or shared object; key = sha256. */
   Binary: 'binary',
-  /** A script run by an interpreter; key = sha256 of its content. */
+  /** A script run by an interpreter (reserved: the sensor sends no script content, interpreter groups key on the script path). */
   Script: 'script',
   /** A remote endpoint; key = normalized domain, SNI or IP. */
   Endpoint: 'endpoint',

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { zInspectionSnapshot, type InspectionArtifactRequest, type InspectionInventory, type InspectionSnapshot } from '@nyabase/common';
-import { NyabaseAttribution, type InventoryEntry } from '../attribution/nyabase.js';
+import type { InventoryEntry } from '../attribution/nyabase.js';
 import type { LoadedKb } from '../kb/load.js';
 import type { BinaryVerdict } from '../kb/verdicts.js';
 import { subjectId } from '../model/subjects.js';
-import { runPipeline, type PipelineResult } from '../pipeline/run.js';
+import { runPipelineBounded } from '../pipeline/run-bounded.js';
+import type { PipelineResult } from '../pipeline/run.js';
 import type { Db, HostEvaluation } from '../store/db.js';
 import { json } from '../store/db.js';
 import type { BinaryStore, SeenBinary } from '../store/binaries.js';
@@ -49,6 +50,12 @@ const MAX_REQUEST_ITEMS = 16;
 /** One artifact upload may carry at most this many bytes of executables (the upload cap is larger). */
 const MAX_REQUEST_BYTES = 700 * 1024 * 1024;
 const DEFAULT_RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
+/**
+ * One host's evaluation normally takes well under a second; past this the worker is terminated and
+ * the host keeps its previous findings until the next snapshot (sensors report every minute, so a
+ * longer deadline would let one hostile snapshot keep a core busy for good).
+ */
+const PIPELINE_TIMEOUT_MS = 20_000;
 
 /** The attribution inventory (container id → name, owner username) from the Backend inventory. */
 export function attributionInventory(inventory: InspectionInventory | null): Map<string, InventoryEntry> {
@@ -63,8 +70,11 @@ export function attributionInventory(inventory: InspectionInventory | null): Map
 export async function evaluateSnapshot(deps: Pick<ProcessingDeps, 'kb' | 'binaries' | 'verdicts' | 'inventory'>, snapshot: InspectionSnapshot, now: Date): Promise<{ result: PipelineResult; verdicts: Map<string, BinaryVerdict> }> {
   const shas = [...new Set(snapshot.processes.map((p) => p.exe?.sha256).filter((s): s is string => typeof s === 'string'))];
   const [verdicts, facts, inventory] = await Promise.all([deps.verdicts.effective(shas), deps.binaries.factsFor(shas), deps.inventory.load()]);
-  const provider = new NyabaseAttribution(attributionInventory(inventory?.inventory ?? null));
-  const result = runPipeline({ snapshot, loaded: deps.kb, provider, binaryFacts: facts, verdicts, now });
+  // In a worker with a deadline: a pathological argv must cost this host's evaluation, not the service.
+  const result = await runPipelineBounded(
+    { snapshot, loaded: deps.kb, inventory: attributionInventory(inventory?.inventory ?? null), binaryFacts: facts, verdicts, now },
+    PIPELINE_TIMEOUT_MS,
+  );
   return { result, verdicts };
 }
 

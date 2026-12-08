@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { InspectionNetns, InspectionProcess, InspectionSnapshot, InspectionSocket } from '@nyabase/common';
 import type { BinaryFacts, EndpointFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 import type { AttributionProvider, Workload } from '../model/subjects.js';
@@ -22,15 +23,68 @@ export interface Extraction {
  */
 export const IGNORED_INTERFACES: readonly RegExp[] = [/^lo$/, /^eth0$/, /^docker0$/, /^br-[0-9a-f]{12}$/, /^veth/];
 
-const INTERPRETER = /^(python[0-9.]*|node(js)?|perl|ruby|bash|sh|dash|java)$/;
+/**
+ * The sensor hashes executables up to this size (tools/sensor snapshot `DEFAULT_HASH_MAX_BYTES`,
+ * fetch `DEFAULT_MAX_BYTES`); a bigger executable has no sha256 and therefore no facts.
+ */
+export const SENSOR_HASH_CAP_BYTES = 256 * 1024 * 1024;
+
+const SYSTEM_LIBRARY_DIRS = ['/lib/', '/lib64/', '/usr/lib/', '/usr/lib64/', '/usr/libexec/'];
+
+/**
+ * A mapped library outside the standard system library directories (multiarch directories sit
+ * under /lib and /usr/lib): `LD_PRELOAD=/tmp/payload.so sleep infinity`, a rootkit dropped next to
+ * a stock binary. The exe hash then no longer says what the process is, so it cannot settle it.
+ */
+export function hasNonSystemLibrary(libraries: readonly string[]): boolean {
+  return libraries.some((raw) => {
+    const path = posix.normalize(raw.replace(/ \(deleted\)$/, ''));
+    return !SYSTEM_LIBRARY_DIRS.some((dir) => path.startsWith(dir));
+  });
+}
+
+/** An executable that is present but too big to have been hashed: nothing about it can be analysed. */
+export function isOversizedUnhashed(p: Pick<ProcessFacts, 'exePath' | 'exeSha256' | 'exeSize'>): boolean {
+  return p.exePath !== null && p.exeSha256 === null && (p.exeSize ?? 0) > SENSOR_HASH_CAP_BYTES;
+}
+
+/*
+ * Interpreters, shells and runtimes: the binary says nothing about the script or code it runs.
+ * The ONE list of them (exe base name; `ld.so` loaders run any program given as the first argument,
+ * busybox runs an applet). Decided by name, then overruled by the binary's own facts.
+ */
+const INTERPRETER = /^(python[0-9.]*|node(js)?|perl[0-9.]*|ruby[0-9.]*|bash|sh|dash|ash|zsh|ksh|fish|busybox|bun|deno|php[0-9.]*|lua[0-9.]*|luajit|java)$/;
+const LOADER_PREFIXES = ['ld-linux', 'ld.so', 'ld64.so', 'ld-musl'];
 
 function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
+function isInterpreterName(name: string): boolean {
+  return INTERPRETER.test(name) || LOADER_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+/**
+ * Facts that contradict an interpreter name: a Go build (main module present) or any YARA hit.
+ * Real interpreters are C / C++ with no Go buildinfo, and the shipped YARA rules only name miners,
+ * proxies, tunnels and mesh VPNs. Such a binary is a plain binary whatever it is called (`~/bin/python3`).
+ */
+export function contradictsInterpreter(binary: BinaryFacts | null | undefined): boolean {
+  return binary != null && (binary.goBuildInfo !== null || binary.yara.length > 0);
+}
+
 /** Interpreters, shells and runtimes: the binary says nothing about the script or code it runs. */
-export function isInterpreter(exePath: string | null, argv: string[]): boolean {
-  return INTERPRETER.test(baseName(exePath ?? argv[0] ?? ''));
+export function isInterpreter(exePath: string | null, argv: string[], binary?: BinaryFacts | null): boolean {
+  return isInterpreterName(baseName(exePath ?? argv[0] ?? '')) && !contradictsInterpreter(binary);
+}
+
+/**
+ * May a binary (sha256) be investigated on its own? Not when the group is an interpreter group
+ * (decided by script, not by binary) or has no hash. The investigation worker uses this on the
+ * undecided group the pipeline built with the stored facts, so a renamed non-interpreter is allowed.
+ */
+export function isInvestigableGroup(group: { key: string; sha256: string | null; interpreter: boolean; noHash: boolean }): boolean {
+  return group.sha256 !== null && !group.noHash && !group.interpreter && group.key === group.sha256;
 }
 
 const INLINE_CODE: Record<string, string[]> = {
@@ -39,19 +93,26 @@ const INLINE_CODE: Record<string, string[]> = {
   perl: ['-e', '-E'],
   ruby: ['-e'],
   shell: ['-c'],
+  php: ['-r'],
+  lua: ['-e'],
 };
-const OPTIONS_WITH_VALUE = new Set(['-W', '-X', '-r', '--require', '-I', '--import', '--loader']);
+const SHELLS = new Set(['bash', 'sh', 'dash', 'ash', 'zsh', 'ksh', 'fish']);
+const OPTIONS_WITH_VALUE = new Set(['-W', '-X', '-r', '--require', '-I', '--import', '--loader', '--library-path', '--preload', '--audit', '--argv0', '--glibc-hwcaps-prepend']);
 
 /** The script an interpreter runs, from argv; null when it runs inline code (-c / -m / -e), stdin, or the exe is not an interpreter. */
-export function scriptPathOf(exePath: string | null, argv: string[]): string | null {
-  if (!isInterpreter(exePath, argv)) return null;
+export function scriptPathOf(exePath: string | null, argv: string[], binary?: BinaryFacts | null): string | null {
+  if (!isInterpreter(exePath, argv, binary)) return null;
   const interpreter = baseName(exePath ?? argv[0] ?? '');
   const args = argv.slice(1);
   if (interpreter === 'java') {
     const jar = args.indexOf('-jar');
     return jar >= 0 ? (args[jar + 1] ?? null) : null;
   }
-  const family = interpreter.startsWith('python') ? 'python' : interpreter.startsWith('node') ? 'node' : ['bash', 'sh', 'dash'].includes(interpreter) ? 'shell' : interpreter;
+  const family = interpreter.startsWith('python') ? 'python'
+    : interpreter.startsWith('node') ? 'node'
+      : SHELLS.has(interpreter) ? 'shell'
+        : interpreter.startsWith('php') ? 'php'
+          : interpreter.startsWith('lua') ? 'lua' : interpreter.replace(/[0-9.]+$/, '');
   const inline = INLINE_CODE[family] ?? [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] as string;
@@ -142,6 +203,7 @@ function processFactsOf(
   byPid: Map<number, InspectionProcess>,
   sockets: InspectionSocket[],
   clockTicks: number,
+  binary: BinaryFacts | null,
 ): ProcessFacts {
   const mine = sockets.filter((s) => s.pids.includes(p.pid));
   const exePath = p.exe ? stripDeleted(p.exe.path) : null;
@@ -153,9 +215,10 @@ function processFactsOf(
     argv: p.argv,
     exePath,
     exeSha256: p.exe?.sha256 ?? null,
+    exeSize: p.exe?.size ?? null,
     exeDeleted: p.exe?.deleted ?? false,
     exeMemfd: p.exe?.memfd ?? false,
-    scriptPath: scriptPathOf(exePath, p.argv),
+    scriptPath: scriptPathOf(exePath, p.argv, binary),
     libraries: p.libraries,
     ancestry: ancestryOf(p, byPid),
     cpuSeconds: (p.utimeTicks + p.stimeTicks) / clockTicks,
@@ -212,7 +275,7 @@ export function extract(
       }
     }
     for (const p of list) {
-      processes.push(processFactsOf(id, p, byPid, netnsByInode.get(p.netns)?.sockets ?? [], snapshot.host.clockTicks));
+      processes.push(processFactsOf(id, p, byPid, netnsByInode.get(p.netns)?.sockets ?? [], snapshot.host.clockTicks, binaryFacts.get(p.exe?.sha256 ?? '') ?? null));
     }
   }
 

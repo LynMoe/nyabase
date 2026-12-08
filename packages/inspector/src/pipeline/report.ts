@@ -1,6 +1,6 @@
 import type { LoadedKb } from '../kb/load.js';
 import type { BinaryVerdict } from '../kb/verdicts.js';
-import { EvidenceGrade, GRADE_ORDER, type Evidence, type Finding } from '../model/evidence.js';
+import { EvidenceGrade, GRADE_ORDER, isIdentityBacked, type Evidence, type Finding } from '../model/evidence.js';
 import type { ProcessFacts } from '../model/facts.js';
 import { SubjectKind, processKey, subjectId, type SubjectRef } from '../model/subjects.js';
 import type { InspectionHost } from '@nyabase/common';
@@ -61,6 +61,15 @@ function labelOf(subject: SubjectRef, processes: Map<string, ProcessFacts>): str
   return subject.kind === SubjectKind.Netns ? `netns ${subject.key.slice(subject.key.lastIndexOf(':') + 1)}` : subject.key;
 }
 
+/**
+ * Only a prohibited finding, or an allowed one backed by content identity (an adjudicated sha256),
+ * settles a process. Allowed-but-grey findings read names and paths only (a tool renamed `rclone`,
+ * a path under ~/.vscode/cli/servers/): they stay on the list for a look.
+ */
+function decidesProcess(f: Finding): boolean {
+  return !f.allowed || f.evidence.some(isIdentityBacked);
+}
+
 export function buildReport(input: {
   loaded: LoadedKb;
   extraction: Extraction;
@@ -95,7 +104,7 @@ export function buildReport(input: {
     findingsByWorkload.set(f.workload, [...(findingsByWorkload.get(f.workload) ?? []), toFinding(f)]);
     const id = subjectId(f.subject);
     if (f.subject.kind !== SubjectKind.Process) continue;
-    if (GRADE_ORDER[f.grade] >= GRADE_ORDER[EvidenceGrade.Strong]) decided.add(id);
+    if (GRADE_ORDER[f.grade] >= GRADE_ORDER[EvidenceGrade.Strong] && decidesProcess(f)) decided.add(id);
     else {
       const list = weakByProcess.get(id) ?? [];
       for (const e of f.evidence) list.push({ id: e.id, category: e.category, source: e.source, grade: e.grade, producer: e.producer, detail: e.detail });
@@ -106,7 +115,7 @@ export function buildReport(input: {
   const verdicts = input.verdicts ?? new Map<string, BinaryVerdict>();
   const open = extraction.processes.filter((p) => {
     const id = `${SubjectKind.Process}:${processKey(p.workload, p.pid, p.startTicks)}`;
-    return !decided.has(id) && !decidedByVerdict(verdicts, p.exeSha256);
+    return !decided.has(id) && !decidedByVerdict(verdicts, p);
   });
   const undecided = buildGroups({
     processes: open,

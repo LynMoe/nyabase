@@ -2,7 +2,7 @@ import type { LoadedKb } from '../kb/load.js';
 import { EvidenceGrade, EvidenceSource, GRADE_ORDER, isIdentityBacked, type Evidence, type Finding } from '../model/evidence.js';
 import { SubjectKind, netnsKey, processKey, subjectId, type SubjectRef } from '../model/subjects.js';
 import { endpointKey } from './evaluate.js';
-import type { Extraction } from './extract.js';
+import { hasNonSystemLibrary, type Extraction } from './extract.js';
 
 /*
  * Fusion (design doc, "研判"). A finding is (workload, subject, category) and
@@ -92,14 +92,18 @@ function targetIndex(extraction: Extraction): {
     direct.set(subjectId(ref), t);
     return t;
   };
+  // Processes whose exe hash does not vouch for them (a foreign library is mapped, see
+  // hasNonSystemLibrary): a verdict that explains processes reaches them only as the binary subject.
   const byExe = new Map<string, Target[]>();
+  const tainted = new Set<string>();
   // verdicts that do not explain processes: one target per (workload, binary)
   const binaryTargets = new Map<string, Target[]>();
   const byEndpoint = new Map<string, Target[]>();
   for (const p of extraction.processes) {
     const t = add({ kind: SubjectKind.Process, key: processKey(p.workload, p.pid, p.startTicks) }, p.workload);
     if (p.exeSha256) {
-      byExe.set(p.exeSha256, [...(byExe.get(p.exeSha256) ?? []), t]);
+      if (hasNonSystemLibrary(p.libraries)) tainted.add(p.exeSha256);
+      else byExe.set(p.exeSha256, [...(byExe.get(p.exeSha256) ?? []), t]);
       const own = binaryTargets.get(p.exeSha256) ?? [];
       if (!own.some((b) => b.workload === p.workload)) {
         binaryTargets.set(p.exeSha256, [...own, add({ kind: SubjectKind.Binary, key: p.exeSha256 }, p.workload)]);
@@ -119,7 +123,8 @@ function targetIndex(extraction: Extraction): {
         return t ? [t] : [];
       }
       case SubjectKind.Binary:
-        return e.explainsProcess === false ? (binaryTargets.get(subject.key) ?? []) : (byExe.get(subject.key) ?? []);
+        if (e.explainsProcess === false) return binaryTargets.get(subject.key) ?? [];
+        return [...(byExe.get(subject.key) ?? []), ...(tainted.has(subject.key) ? (binaryTargets.get(subject.key) ?? []) : [])];
       case SubjectKind.Endpoint:
         return byEndpoint.get(subject.key) ?? [];
       default:

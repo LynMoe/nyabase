@@ -64,6 +64,8 @@ export interface ProcessFacts {
   argv: string[];
   exePath: string | null;
   exeSha256: string | null;
+  /** Size of the executable as the sensor saw it; null/absent when unknown. Over the hash cap with no sha256 = not hashed. */
+  exeSize?: number | null;
   exeDeleted: boolean;
   exeMemfd: boolean;
   /** Interpreter scripts: the script path from argv, when the exe is a known interpreter. */

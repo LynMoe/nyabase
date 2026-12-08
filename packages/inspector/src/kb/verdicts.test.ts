@@ -1,7 +1,7 @@
 import { resolveFamily } from './families.js';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_KB } from '../llm/fixture-kb.test-helper.js';
-import { parseVerdictsJsonl, resolveVerdicts, serializeVerdict, verdictProblems, zBinaryVerdict } from './verdicts.js';
+import { explainsProcessByDefault, parseVerdictsJsonl, resolveVerdicts, serializeVerdict, verdictProblems, zBinaryVerdict } from './verdicts.js';
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
@@ -72,5 +72,12 @@ describe('resolveFamily', () => {
     expect(resolveFamily(kb, 'frpc', 'proxy_client')).toBeNull();
     expect(resolveFamily(kb, 'sish')).toBeNull();
     expect(resolveFamily(kb, null)).toBeNull();
+  });
+});
+
+describe('explainsProcess defaults', () => {
+  it('excludes argv-driven forwarders and launchers', () => {
+    for (const name of ['docker-proxy', 'systemd-socket-proxyd', 'systemd-run']) expect(explainsProcessByDefault(name), name).toBe(false);
+    for (const name of ['systemd-journald', 'cron', 'sshd']) expect(explainsProcessByDefault(name), name).toBe(true);
   });
 });
