@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { copyFile, link, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,7 +20,15 @@ export interface AnalyzerItem {
 
 export interface AnalyzerRunner {
   run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse>;
+  /** Kills the running batch (shutdown): `run` rejects promptly. */
+  abort?(): void;
+  /** Removes analyzer containers a previous process left behind (startup). */
+  removeLeftovers?(): Promise<void>;
 }
+
+/** Every analyzer container this service starts is named with this prefix. */
+export const ANALYZER_CONTAINER_PREFIX = 'nyabase-inspector-analyzer-';
+export const ABORTED_MESSAGE = 'analyzer batch aborted (shutting down)';
 
 export interface DockerAnalyzerOptions {
   docker: string;
@@ -70,7 +78,24 @@ export function dockerRunArgs(name: string, image: string, artifactsDir: string,
 }
 
 export class DockerAnalyzerRunner implements AnalyzerRunner {
+  private readonly active = new Set<(error: Error) => void>();
+
   constructor(private readonly options: DockerAnalyzerOptions) {}
+
+  abort(): void {
+    for (const fail of [...this.active]) fail(new Error(ABORTED_MESSAGE));
+  }
+
+  async removeLeftovers(): Promise<void> {
+    const listed = await new Promise<string>((resolve, reject) => {
+      execFile(this.options.docker, ['ps', '-aq', '--filter', `name=${ANALYZER_CONTAINER_PREFIX}`], (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    });
+    const ids = listed.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (ids.length === 0) return;
+    await new Promise<void>((resolve, reject) => {
+      execFile(this.options.docker, ['rm', '-f', ...ids], (error) => (error ? reject(error) : resolve()));
+    });
+  }
 
   async run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse> {
     const { options } = this;
@@ -96,7 +121,7 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
 
   private exec(batchDir: string, stdin: string): Promise<string> {
     const { options } = this;
-    const name = `nyabase-inspector-analyzer-${randomUUID().slice(0, 8)}`;
+    const name = `${ANALYZER_CONTAINER_PREFIX}${randomUUID().slice(0, 8)}`;
     const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
     return new Promise((resolve, reject) => {
       const child = spawn(options.docker, dockerRunArgs(name, options.image, batchDir, options.yaraDir), { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -106,9 +131,10 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
       let failure: Error | null = null;
       const fail = (error: Error): void => {
         failure ??= error;
-        spawn(options.docker, ['kill', name], { stdio: 'ignore' }).on('error', () => undefined);
+        spawn(options.docker, ['rm', '-f', name], { stdio: 'ignore' }).on('error', () => undefined);
         child.kill('SIGKILL');
       };
+      this.active.add(fail);
       const timer = setTimeout(() => fail(new Error(`analyzer batch timed out after ${options.timeoutMs} ms`)), options.timeoutMs);
       child.stdout.on('data', (chunk: Buffer) => {
         outBytes += chunk.length;
@@ -120,11 +146,16 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
       });
       child.on('error', (error) => {
         clearTimeout(timer);
+        this.active.delete(fail);
         reject(new Error(`cannot run ${options.docker}: ${errorText(error)}`));
       });
       child.on('close', (code) => {
         clearTimeout(timer);
+        this.active.delete(fail);
         if (failure) reject(failure);
+        // 125-127 are docker run's own failures (daemon error, image missing, entrypoint not runnable):
+        // "cannot run", so they never count against the binaries in the batch.
+        else if (code !== null && code >= 125 && code <= 127) reject(new Error(`cannot run ${options.docker} (exit ${code}): ${stderr.trim()}`));
         else if (code !== 0) reject(new Error(`analyzer exited with ${code}: ${stderr.trim()}`));
         else resolve(Buffer.concat(out).toString('utf8'));
       });

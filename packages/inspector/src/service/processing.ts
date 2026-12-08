@@ -10,6 +10,7 @@ import { json } from '../store/db.js';
 import type { BinaryStore, SeenBinary } from '../store/binaries.js';
 import type { FindingStore, FindingUpsert } from '../store/findings.js';
 import type { ArtifactRequestStore } from '../store/requests.js';
+import { liveSnapshots } from '../store/sensors.js';
 import type { InventoryStore } from '../store/misc.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import { errorText, type Log } from './log.js';
@@ -35,6 +36,8 @@ export interface ProcessingDeps {
   log: Log;
   /** Executables above this size are not fetched. */
   maxArtifactBytes: number;
+  /** Stop asking sensors for executables while the ones already stored and not yet analyzed exceed this (eviction never frees them). */
+  maxStoredBytes?: number;
   /** An executable whose fetch failed or timed out is asked for again after this long. */
   retryAfterMs?: number;
   now?: () => Date;
@@ -158,7 +161,7 @@ export class HostProcessor {
   /** One evaluation of one host (exposed for tests; `schedule` is the entry point). */
   async evaluate(serverId: string): Promise<void> {
     const { deps } = this;
-    const row = await deps.db.selectFrom('host_snapshots').selectAll().where('server_id', '=', serverId).executeTakeFirst();
+    const row = await liveSnapshots(deps.db).selectAll('host_snapshots').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
     if (!row) return;
     const snapshot = zInspectionSnapshot.parse(row.snapshot);
     const now = this.now();
@@ -190,6 +193,7 @@ export class HostProcessor {
     if (tooLarge.length > 0) await deps.binaries.setState(tooLarge, 'unavailable', now, 'executable is larger than the analyzer limit');
     const candidates = [...eligible].filter((sha) => !tooLarge.includes(sha)).sort();
     if (candidates.length === 0 || await deps.requests.open(sensorId)) return;
+    if (deps.maxStoredBytes !== undefined && await deps.binaries.pendingArtifactBytes() > deps.maxStoredBytes) return;
 
     // One live process per executable: the sensor re-reads it through /proc/<pid>/exe and checks the start time.
     const workloadProcesses = new Set(result.extraction.processes.map((p) => `${p.pid}@${p.startTicks}`));

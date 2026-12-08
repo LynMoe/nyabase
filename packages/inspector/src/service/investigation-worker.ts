@@ -6,8 +6,9 @@ import type { ChatClient } from '../llm/client.js';
 import { investigate, verdictSuggestion } from '../llm/investigate.js';
 import type { UndecidedGroup } from '../pipeline/groups.js';
 import type { BinaryStore } from '../store/binaries.js';
-import type { Db } from '../store/db.js';
+import { stripNul, type Db } from '../store/db.js';
 import type { InvestigationStore } from '../store/misc.js';
+import { liveSnapshots } from '../store/sensors.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import { errorText, type Log } from './log.js';
 import { evaluateSnapshot, type HostProcessor, type ProcessingDeps } from './processing.js';
@@ -20,6 +21,7 @@ import { evaluateSnapshot, type HostProcessor, type ProcessingDeps } from './pro
  */
 
 const HOUR_MS = 60 * 60 * 1000;
+const ERROR_RETRY_MS = 30_000;
 
 export interface InvestigationWorkerDeps {
   db: Db;
@@ -35,6 +37,7 @@ export interface InvestigationWorkerDeps {
   artifactsDir: string;
   log: Log;
   now?: () => Date;
+  errorRetryMs?: number;
 }
 
 export class InvestigationWorker {
@@ -71,25 +74,36 @@ export class InvestigationWorker {
     const { investigations } = this.deps;
     while (this.dirty && !this.stopped) {
       this.dirty = false;
-      for (;;) {
-        if (this.stopped) return;
-        if (await investigations.finishedSince(new Date(this.now().getTime() - HOUR_MS)) >= this.deps.maxPerHour) {
-          this.deps.log('investigation rate limit reached; the queue resumes later');
-          this.timer = setTimeout(() => this.wake(), 5 * 60_000);
-          this.timer.unref();
-          break;
+      try {
+        for (;;) {
+          if (this.stopped) return;
+          if (await investigations.finishedSince(new Date(this.now().getTime() - HOUR_MS)) >= this.deps.maxPerHour) {
+            this.deps.log('investigation rate limit reached; the queue resumes later');
+            this.resumeLater(5 * 60_000);
+            break;
+          }
+          const next = await investigations.claim(this.deps.model);
+          if (!next) break;
+          await this.run(next.id, next.sha256);
         }
-        const next = await investigations.claim(this.deps.model);
-        if (!next) break;
-        await this.run(next.id, next.sha256);
+      } catch (error) {
+        // A database error must not escape as an unhandled rejection: log, back off, try again.
+        this.deps.log(`investigation queue failed, retrying in ${Math.round(ERROR_RETRY_MS / 1000)} s: ${errorText(error)}`);
+        this.resumeLater(this.deps.errorRetryMs ?? ERROR_RETRY_MS);
       }
     }
+  }
+
+  private resumeLater(ms: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.wake(), ms);
+    this.timer.unref();
   }
 
   private async findGroup(sha256: string): Promise<UndecidedGroup | null> {
     const { deps } = this;
     for (const serverId of await deps.binaries.hostsRunning(sha256)) {
-      const row = await deps.db.selectFrom('host_snapshots').select('snapshot').where('server_id', '=', serverId).executeTakeFirst();
+      const row = await liveSnapshots(deps.db).select('host_snapshots.snapshot').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
       if (!row) continue;
       const { result } = await evaluateSnapshot(deps, zInspectionSnapshot.parse(row.snapshot), this.now());
       const group = result.report.undecided.find((g) => g.key === sha256 && !g.interpreter);
@@ -118,7 +132,7 @@ export class InvestigationWorker {
       if (suggestion) await deps.processor.scheduleForBinaries([sha256]);
     } catch (error) {
       deps.log(`investigation ${id} failed: ${errorText(error)}`);
-      await deps.investigations.finish(id, 'failed', null, { error: errorText(error) }, this.now());
+      await deps.investigations.finish(id, 'failed', null, { error: stripNul(errorText(error)) }, this.now());
     }
   }
 }

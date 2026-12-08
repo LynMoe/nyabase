@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfig } from './config.js';
+import { parseConfig, requirePublicUrl } from './config.js';
 
 const BASE = 'databaseUrl: postgres://x/y\nbackend:\n  url: wss://backend.example/ws/inspector\ndataDir: /var/lib/inspector\n';
 
@@ -21,5 +21,11 @@ describe('config', () => {
   it('rejects unknown keys and missing required values', () => {
     expect(() => parseConfig('databaseUrl: x\ndataDir: /d\nbackend:\n  url: u\nsurprise: 1\n', {})).toThrow(/invalid inspector configuration/);
     expect(() => parseConfig('dataDir: /d\n', {})).toThrow(/databaseUrl/);
+  });
+  it('requires a real public URL for serve instead of a placeholder', () => {
+    expect(parseConfig(BASE, {}).publicUrl).toBe('');
+    expect(() => requirePublicUrl(parseConfig(BASE, {}))).toThrow(/publicUrl is not set/);
+    expect(() => requirePublicUrl(parseConfig(`${BASE}publicUrl: inspector.example\n`, {}))).toThrow(/publicUrl/);
+    expect(requirePublicUrl(parseConfig(BASE, { INSPECTOR_PUBLIC_URL: 'https://inspector.example/' }))).toBe('https://inspector.example');
   });
 });

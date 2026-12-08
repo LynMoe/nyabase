@@ -8,6 +8,7 @@ import { extract } from '../pipeline/extract.js';
 import type { ProcessFacts } from '../model/facts.js';
 import type { BinaryRow } from '../store/binaries.js';
 import type { HostEvaluation } from '../store/db.js';
+import { liveSnapshots } from '../store/sensors.js';
 import type { FindingFilter, FindingRow } from '../store/findings.js';
 import type { AdminDeps } from './admin-deps.js';
 import { InventoryView, binaryDto, evidenceDto, evidenceOf, findingDto, processDto, sensorDto } from './admin-dto.js';
@@ -52,7 +53,7 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
   const inventory = await deps.inventory.load();
   const v = new InventoryView(inventory?.inventory ?? null);
   const [sensors, counts, hosts, pending] = await Promise.all([
-    deps.sensors.list(), deps.findings.activeCounts(), deps.db.selectFrom('host_snapshots').select('evaluation').execute(), deps.requests.pendingCount(),
+    deps.sensors.list(), deps.findings.activeCounts(), liveSnapshots(deps.db).select('host_snapshots.evaluation').execute(), deps.requests.pendingCount(),
   ]);
   let workloads = 0;
   let processes = 0;
@@ -132,7 +133,7 @@ export async function listBinaries(deps: AdminDeps, query: Record<string, string
 
 /** The host's latest snapshot run through attribution (processes of its workloads). */
 async function hostProcesses(deps: AdminDeps, serverId: string, v: InventoryView): Promise<{ processes: ProcessFacts[]; raw: InspectionSnapshot['processes'] } | null> {
-  const row = await deps.db.selectFrom('host_snapshots').select('snapshot').where('server_id', '=', serverId).executeTakeFirst();
+  const row = await liveSnapshots(deps.db).select('host_snapshots.snapshot').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
   if (!row) return null;
   const snapshot = zInspectionSnapshot.parse(row.snapshot);
   const extraction = extract(snapshot, new NyabaseAttribution(attributionInventory(v.inventory)));

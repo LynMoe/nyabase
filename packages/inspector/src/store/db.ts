@@ -75,6 +75,10 @@ export interface BinariesTable {
   extractor_version: ColumnType<string | null, string | null | undefined, string | null>;
   artifact_size: ColumnType<number | null, number | null | undefined, number | null>;
   artifact_last_used_at: TsNull;
+  analysis_batch_failures: Generated<number>;
+  analysis_solo_failures: Generated<number>;
+  /** The analyzer gave up on this executable: it is not fetched again. */
+  analysis_failed: Generated<boolean>;
 }
 
 export interface BinaryHostsTable {
@@ -177,20 +181,37 @@ export interface Database {
 
 export type Db = Kysely<Database>;
 
+/** Removes U+0000 from every string and key: PostgreSQL's jsonb and text reject it, and Go build info decoded with replacement keeps it. */
+export function stripNul<T>(value: T): T {
+  if (typeof value === 'string') return (value.includes('\u0000') ? value.replaceAll('\u0000', '') : value) as T;
+  if (Array.isArray(value)) return value.map((v: unknown) => stripNul(v)) as T;
+  if (typeof value === 'object' && value !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value)) out[stripNul(key)] = stripNul(v);
+    return out as T;
+  }
+  return value;
+}
+
 export function json(value: unknown): string {
-  return JSON.stringify(value);
+  const text = JSON.stringify(value);
+  // JSON.stringify escapes a NUL as the six characters \u0000 (a backslash-escaped backslash before "u0000" is also caught: the slow path is exact).
+  return text.includes('\\u0000') ? JSON.stringify(stripNul(value)) : text;
 }
 
 const INT8 = 20;
 
-export function createPool(connectionString: string): pg.Pool {
-  return new pg.Pool({
+/** An idle client that PostgreSQL drops (restart, pg_terminate_backend) emits 'error' on the pool; unhandled it would crash the process. */
+export function createPool(connectionString: string, onError: (error: Error) => void = (error) => process.stderr.write(`${new Date().toISOString()} database pool: ${error.message}\n`)): pg.Pool {
+  const pool = new pg.Pool({
     connectionString,
     max: 10,
     types: {
       getTypeParser: ((oid: number, format?: 'text' | 'binary') => (oid === INT8 ? Number : pg.types.getTypeParser(oid, format as 'text'))) as typeof pg.types.getTypeParser,
     },
   });
+  pool.on('error', onError);
+  return pool;
 }
 
 export function createDb(pool: pg.Pool): Db {

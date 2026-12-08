@@ -13,7 +13,11 @@ import { errorText, type Log } from './log.js';
  * hello and after every change), answers `gateway.request` frames through the admin router and
  * `gateway.response`s, and keeps the connection alive with ping/pong. The Backend being down for
  * hours is normal: reconnect with backoff 1 s -> 60 s, forever; the inspector keeps working
- * (sensors, processing) without it.
+ * (sensors, processing) without it. The backoff only resets after a connection proved useful (an
+ * inventory arrived, or it lived `stableMs`): a Backend that accepts and then closes (4426 version
+ * mismatch, 4409 replaced) is retried at the maximum delay, not every second.
+ * Inventory frames are handled one at a time in arrival order (the revision counter restarts with
+ * the Backend process, so order of arrival is the only truth).
  */
 
 const zFrame = z.object({ ts: z.union([z.number(), z.string()]).optional(), kind: z.string(), payload: z.unknown() });
@@ -28,8 +32,18 @@ export interface ControlLinkOptions {
   heartbeatMs?: number;
   backoffMinMs?: number;
   backoffMaxMs?: number;
+  /** A connection that lived this long counts as healthy for the backoff (default 60 s). */
+  stableMs?: number;
   /** Test seam: extra WebSocket options (a CA, ...). */
   socketOptions?: WebSocket.ClientOptions;
+}
+
+interface SessionOutcome {
+  opened: boolean;
+  code: number;
+  reason: string;
+  /** An inventory arrived, or the connection lived long enough: the next failure starts from the minimum delay. */
+  healthy: boolean;
 }
 
 export class ControlLink {
@@ -38,6 +52,7 @@ export class ControlLink {
   private wake: (() => void) | null = null;
   private loopPromise: Promise<void> | null = null;
   private connectedFlag = false;
+  private inventoryChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ControlLinkOptions) {}
 
@@ -56,6 +71,7 @@ export class ControlLink {
     this.wake?.();
     await this.loopPromise;
     this.loopPromise = null;
+    await this.inventoryChain;
   }
 
   private async loop(): Promise<void> {
@@ -65,12 +81,14 @@ export class ControlLink {
     while (!this.stopped) {
       const outcome = await this.session().catch((error: unknown) => {
         this.options.log(`control link: ${errorText(error)}`);
-        return { opened: false, code: 0, reason: '' };
+        return { opened: false, code: 0, reason: '', healthy: false };
       });
       this.connectedFlag = false;
       if (this.stopped) break;
-      if (outcome.opened) delay = min;
+      if (outcome.healthy) delay = min;
       if (outcome.code === 4426) this.options.log(`Backend refused control protocol ${INSPECTION_CONTROL_VERSION}: ${outcome.reason || 'no reason given'}`);
+      // The Backend answered and said no (wrong protocol, or another inspector replaced this one): trying again soon cannot change that.
+      if (outcome.code === 4426 || outcome.code === 4409) delay = max;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, delay / 2 + Math.random() * (delay / 2));
         this.wake = () => {
@@ -87,7 +105,7 @@ export class ControlLink {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ts: Date.now(), kind, payload }));
   }
 
-  private session(): Promise<{ opened: boolean; code: number; reason: string }> {
+  private session(): Promise<SessionOutcome> {
     const { options } = this;
     return new Promise((resolve) => {
       const socket = new WebSocket(options.url, {
@@ -99,10 +117,13 @@ export class ControlLink {
       });
       this.socket = socket;
       let opened = false;
+      let openedAt = 0;
+      const session = { inventories: 0 };
       let alive = true;
       let heartbeat: NodeJS.Timeout | null = null;
       socket.on('open', () => {
         opened = true;
+        openedAt = Date.now();
         this.connectedFlag = true;
         const hello: InspectionControlHello = { version: INSPECTION_CONTROL_VERSION, inspectorVersion: options.inspectorVersion, mode: 'shadow' };
         this.send(socket, 'hello', hello);
@@ -128,19 +149,21 @@ export class ControlLink {
           socket.close(1003, 'binary frame');
           return;
         }
-        void this.onFrame(socket, data.toString()).catch((error: unknown) => options.log(`control frame failed: ${errorText(error)}`));
+        void this.onFrame(socket, data.toString(), session).catch((error: unknown) => options.log(`control frame failed: ${errorText(error)}`));
       });
       socket.on('error', (error) => options.log(`control link socket: ${errorText(error)}`));
-      socket.on('unexpected-response', (_req, res) => options.log(`control link refused: HTTP ${res.statusCode}`));
+      // No 'unexpected-response' listener: with one, ws leaves the handshake open after a refused upgrade
+      // (503 during Backend shutdown, 401), 'close' never fires and the link would never reconnect.
+      // Without it ws aborts, emits 'error' ("Unexpected server response: 503", logged above) and 'close'.
       socket.on('close', (code, reason) => {
         if (heartbeat) clearInterval(heartbeat);
         if (this.socket === socket) this.socket = null;
-        resolve({ opened, code, reason: reason.toString() });
+        resolve({ opened, code, reason: reason.toString(), healthy: session.inventories > 0 || (opened && Date.now() - openedAt >= (options.stableMs ?? 60_000)) });
       });
     });
   }
 
-  private async onFrame(socket: WebSocket, text: string): Promise<void> {
+  private async onFrame(socket: WebSocket, text: string, session: { inventories: number }): Promise<void> {
     let frame: z.infer<typeof zFrame>;
     try {
       frame = zFrame.parse(JSON.parse(text));
@@ -154,7 +177,8 @@ export class ControlLink {
         this.options.log(`control link: invalid inventory ignored (${inventory.error.issues[0]?.message ?? 'invalid'})`);
         return;
       }
-      await this.options.onInventory(inventory.data);
+      session.inventories += 1;
+      await this.enqueueInventory(inventory.data);
     } else if (frame.kind === 'gateway.request') {
       const request = zInspectionGatewayRequest.safeParse(frame.payload);
       if (!request.success) {
@@ -164,6 +188,12 @@ export class ControlLink {
       this.send(socket, 'gateway.response', await this.answer(request.data));
     }
     // Unknown kinds (a newer Backend) are ignored.
+  }
+
+  private enqueueInventory(inventory: InspectionInventory): Promise<void> {
+    const next = this.inventoryChain.then(() => this.options.onInventory(inventory));
+    this.inventoryChain = next.catch(() => undefined);
+    return next;
   }
 
   private async answer(request: InspectionGatewayRequest): Promise<InspectionGatewayResponse> {

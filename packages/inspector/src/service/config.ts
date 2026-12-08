@@ -18,8 +18,8 @@ export const zInspectorConfig = z.object({
     address: z.string().default('127.0.0.1'),
     port: z.number().int().min(0).max(65535).default(8480),
   }).default({ address: '127.0.0.1', port: 8480 }),
-  /** The URL sensors reach this service on (the reverse proxy), used in the install command. */
-  publicUrl: z.string().default('https://inspector.example.invalid'),
+  /** The URL sensors reach this service on (the reverse proxy), used in the install command. Required by `serve` (`requirePublicUrl`), optional for the commands that never print it. */
+  publicUrl: z.string().default(''),
   /** The inspector's own PostgreSQL database, never nyabase's. */
   databaseUrl: z.string().min(1),
   backend: z.object({
@@ -89,6 +89,21 @@ export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env):
     throw new Error(`invalid inspector configuration:\n${issues.join('\n')}`);
   }
   return parsed.data;
+}
+
+/** `serve` hands the public URL to every enrolling sensor, so a missing or malformed one is a startup error, not a placeholder. */
+export function requirePublicUrl(config: InspectorConfig): string {
+  const value = config.publicUrl.trim();
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // reported below
+  }
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
+    throw new Error('publicUrl is not set (or not an http(s) URL): set publicUrl in the config file or INSPECTOR_PUBLIC_URL; sensors are told to enroll against it');
+  }
+  return value.replace(/\/+$/, '');
 }
 
 export function loadConfig(file: string, env: NodeJS.ProcessEnv = process.env): InspectorConfig {
