@@ -29,6 +29,7 @@ export const zBinaryFacts = z.object({
   yara: z.array(z.string()),
   tlsh: z.string().nullable(),
   notableStrings: z.array(z.string()),
+  incomplete: z.array(z.string().max(64)).max(64).optional(),
 }) satisfies z.ZodType<BinaryFacts>;
 
 /**

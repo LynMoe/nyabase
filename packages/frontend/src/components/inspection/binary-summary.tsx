@@ -48,6 +48,9 @@ export function FactsSummary({ binary }: { binary: InspectionBinaryDto }) {
         {facts.static === true ? <Badge variant="outline" className="font-normal">静态链接</Badge> : null}
         {facts.upx ? <Badge variant="warning" className="font-normal">UPX 加壳</Badge> : null}
         {facts.yara.map((rule) => <Badge key={rule} variant="destructive" className="font-normal">{rule}</Badge>)}
+        {facts.incomplete?.length ? (
+          <Badge variant="warning" className="font-normal" title={facts.incomplete.join('、')}>分析不完整</Badge>
+        ) : null}
       </div>
       {facts.goPath ? <p className="break-all font-mono text-muted-foreground">Go：{facts.goPath}</p> : null}
     </div>

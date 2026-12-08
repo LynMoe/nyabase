@@ -101,6 +101,7 @@ function factsSummary(facts: Record<string, unknown> | null): InspectionBinaryDt
   return {
     format, size: typeof facts.size === 'number' ? facts.size : 0, static: elf ? (elf.static ?? null) : null,
     goPath: go?.path ?? null, upx: packer?.upx === true, yara: Array.isArray(facts.yara) ? (facts.yara as string[]) : [],
+    incomplete: Array.isArray(facts.incomplete) ? (facts.incomplete as string[]) : [],
   };
 }
 

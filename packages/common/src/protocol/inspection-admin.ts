@@ -191,6 +191,8 @@ export interface InspectionBinaryFactsSummaryDto {
   goPath: string | null;
   upx: boolean;
   yara: string[];
+  /** Analyzer stages cut short; non-empty = the facts may miss evidence. Absent from older inspectors. */
+  incomplete?: string[];
 }
 
 export interface InspectionBinaryDto {

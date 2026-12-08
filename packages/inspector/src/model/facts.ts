@@ -48,6 +48,11 @@ export interface BinaryFacts {
   tlsh: string | null;
   /** A bounded sample of printable strings that look meaningful (URLs, domains, module paths, protocol words). */
   notableStrings: string[];
+  /**
+   * Analyzer stages cut short (time slice spent, error, cap hit), e.g. `strings`, `elf:name-truncated`;
+   * empty when complete. Absent in facts from analyzer version 1. Non-empty = the facts may miss evidence.
+   */
+  incomplete?: string[];
 }
 
 /** Facts about one process, derived from the snapshot (extractor `process`). */

@@ -33,9 +33,22 @@ UPX variants with a scrubbed header cannot be unpacked; they still show high ent
 ## What it never does
 
 Execute, load or `ldd` an input; use the network; write outside `/tmp`. Every
-read is bounded (max file 512 MiB, string scan 128 MiB, 150 s budget per item
-by `SIGALRM`), every stage is guarded so one failure does not lose the other
-facts, and each item is isolated (error result, batch continues).
+read is bounded (max file 512 MiB, string scan 128 MiB, 150 s budget per item),
+every stage is guarded so one failure does not lose the other facts, and each
+item is isolated (error result, batch continues).
+
+Time: each stage (`extract.SLICES`) runs in its own slice of the item budget
+(one-shot `SIGALRM` per stage; `Budget` is a `BaseException`, so a stage cannot
+swallow it). Cheap evidence stages (go build info, strings, YARA, crates) run
+before the section-table walk, so a hostile section table cannot starve them.
+Section headers are parsed here, not by pyelftools: at most 4096 headers, names
+read at most 256 bytes, at most 256 MiB hashed for section entropy.
+`facts.incomplete` lists the stages that ran out of time, had no time left or
+failed (`strings`, `elf:sections`, `unpacked:yara`, `strings-error`, ...) and the
+caps that were hit (`elf:sections-capped`, `elf:name-truncated`,
+`elf:entropy-capped`); `[]` means nothing was cut. The facts from the other
+stages are still returned. Residual: a single C call (a regex scan, `file`) is
+only interrupted when it returns to Python; `file`/`upx` are subprocesses with timeouts.
 
 ## Run
 
@@ -52,8 +65,8 @@ The image runs as uid 65534. Python deps are pinned in the Dockerfile
 ## Tests
 
 `tools/analyzer/test.sh` builds the image, runs the Python unit tests
-(`tests/test_buildinfo.py`, run **inside the image**, so no local pyelftools is
-needed; they only need stdlib), generates samples with throwaway
+(`tests/test_buildinfo.py`, `tests/test_budget.py`, run **inside the image**, so no local pyelftools is
+needed), generates samples with throwaway
 `golang` containers (dynamic C binary, static stripped Go binary from module
 `example.com/inspector-sample` with `golang.org/x/text`, renamed copy,
 UPX-packed copy, shell script, garbage, truncated ELF, empty file, missing
