@@ -16,8 +16,11 @@ ExecStart=/usr/local/bin/nyabase-sensor run --inspector ${NYABASE_SENSOR_INSPECT
 Restart=always
 RestartSec=10
 
-# Only what reading other users' /proc entries needs: ptrace-read for exe/maps/fd links, and
-# search on the 0500 fd directories. It cannot signal, trace-attach or write anything of a workload.
+# Only what reading other users' /proc entries needs: the ptrace *access check* for exe/maps/fd links
+# and search on the 0500 fd directories. CAP_SYS_PTRACE would also allow ptrace attach and
+# process_vm_readv/writev; the sensor never calls those, so the syscall filter below removes them.
+# The capability still permits opening /proc/<pid>/mem for writing, which no unit setting can take
+# away: the sensor's code only ever opens /proc files read-only, and it has no capability to signal.
 AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
@@ -39,12 +42,15 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 SystemCallArchitectures=native
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev
+SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 # Do NOT set ProtectProc= / ProcSubset=: they would hide the other processes' /proc entries.
 
 CPUQuota=50%
 MemoryMax=512M
-TasksMax=32
+# main, snapshot, sender, artifacts, one probe thread, up to 16 abandoned (blocked) probe threads.
+TasksMax=64
 Nice=10
 IOSchedulingClass=idle
 

@@ -73,9 +73,27 @@ pub fn parse_socket_link(link: &str) -> Option<u64> {
     parse_ns_link(link, "socket")?.parse().ok()
 }
 
-/// Executable mappings of shared objects, deduplicated, capped.
-pub fn parse_maps_libraries(maps: &str, cap: usize) -> Vec<String> {
+/// Bytes kept of one library path; longer paths are cut and end in `…`.
+pub const MAX_LIBRARY_PATH_BYTES: usize = 512;
+/// Total bytes of library paths kept per process.
+pub const MAX_LIBRARY_TOTAL_BYTES: usize = 16 * 1024;
+
+fn cut_path(path: &str) -> String {
+    if path.len() <= MAX_LIBRARY_PATH_BYTES {
+        return path.to_string();
+    }
+    let mut cut = MAX_LIBRARY_PATH_BYTES - '\u{2026}'.len_utf8();
+    while !path.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\u{2026}", &path[..cut])
+}
+
+/// Executable mappings of shared objects, deduplicated, capped by count, per-path and total bytes.
+/// The flag says something was left out.
+pub fn parse_maps_libraries(maps: &str, cap: usize) -> (Vec<String>, bool) {
     let mut out: Vec<String> = Vec::new();
+    let mut total = 0usize;
     for line in maps.lines() {
         let mut rest = line;
         let mut fields = Vec::with_capacity(5);
@@ -89,18 +107,19 @@ pub fn parse_maps_libraries(maps: &str, cap: usize) -> Vec<String> {
         let executable = fields
             .get(1)
             .is_some_and(|p| p.as_bytes().get(2) == Some(&b'x'));
-        if executable
-            && path.starts_with('/')
-            && path.contains(".so")
-            && !out.iter().any(|p| p == path)
-        {
-            if out.len() >= cap {
-                break;
+        if executable && path.starts_with('/') && path.contains(".so") {
+            let path = cut_path(path);
+            if out.contains(&path) {
+                continue;
             }
-            out.push(path.to_string());
+            if out.len() >= cap || total + path.len() > MAX_LIBRARY_TOTAL_BYTES {
+                return (out, true);
+            }
+            total += path.len();
+            out.push(path);
         }
     }
-    out
+    (out, false)
 }
 
 pub fn parse_ipv4_hex(hex: &str) -> Option<String> {
@@ -282,10 +301,10 @@ mod tests {
 7f05-7f06 r-xp 00000000 08:01 13 /usr/bin/tool
 ";
         assert_eq!(
-            parse_maps_libraries(maps, 64),
+            parse_maps_libraries(maps, 64).0,
             ["/usr/lib/x86_64-linux-gnu/libc.so.6", "/opt/my dir/plug.so"]
         );
-        assert_eq!(parse_maps_libraries(maps, 1).len(), 1);
+        assert_eq!(parse_maps_libraries(maps, 1).0.len(), 1);
     }
 
     #[test]

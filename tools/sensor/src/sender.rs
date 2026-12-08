@@ -5,6 +5,7 @@ use crate::daemon::{clamp_interval, Shared};
 use crate::enroll::host_identity;
 use crate::http::{Client, HttpError};
 use crate::util::{log, random_below, uuid_v4};
+use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde::Deserialize;
@@ -29,14 +30,15 @@ struct ReportResponse {
     next_report_in_seconds: Option<u64>,
 }
 
-/// The JSON of one report; the snapshot is already serialized and is spliced in verbatim.
-fn report_json(
+/// The gzipped JSON of one report. The snapshot arrives already gzipped; it is decompressed and
+/// recompressed in a stream into the report, so the report is never held uncompressed.
+fn report_gz(
     run_id: &str,
     seq: u64,
     dropped: u64,
-    snapshot: Option<&str>,
+    snapshot_gz: Option<&[u8]>,
     proc_root: &Path,
-) -> String {
+) -> std::io::Result<Vec<u8>> {
     let (hostname, boot_id) = host_identity(proc_root);
     let hello = serde_json::json!({
         "protocolVersion": 1,
@@ -45,17 +47,19 @@ fn report_json(
         "bootId": boot_id,
         "capabilities": ["proc", "artifact"],
     });
-    format!(
-        "{{\"runId\":\"{run_id}\",\"seq\":{seq},\"hello\":{hello},\"dropped\":{dropped},\"snapshot\":{}}}",
-        snapshot.unwrap_or("null")
-    )
-}
-
-fn gzip(data: &[u8]) -> Vec<u8> {
-    let mut enc = GzEncoder::new(Vec::with_capacity(data.len() / 4 + 64), Compression::fast());
-    // Writing to a Vec cannot fail.
-    let _ = enc.write_all(data);
-    enc.finish().unwrap_or_default()
+    let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+    write!(
+        enc,
+        "{{\"runId\":\"{run_id}\",\"seq\":{seq},\"hello\":{hello},\"dropped\":{dropped},\"snapshot\":"
+    )?;
+    match snapshot_gz {
+        Some(gz) => {
+            std::io::copy(&mut GzDecoder::new(gz), &mut enc)?;
+        }
+        None => enc.write_all(b"null")?,
+    }
+    enc.write_all(b"}")?;
+    enc.finish()
 }
 
 /// 1 s doubling to 60 s, plus up to 25% jitter.
@@ -146,15 +150,21 @@ pub fn run(
     loop {
         let snapshot = shared.pop_until(last_report + shared.interval() * 2);
         seq += 1;
-        let json = report_json(
+        let body = match report_gz(
             &run_id,
             seq,
             shared.dropped.load(Ordering::Relaxed),
             snapshot.as_deref(),
             &proc_root,
-        );
-        let body = gzip(json.as_bytes());
-        drop(json);
+        ) {
+            Ok(body) => body,
+            Err(e) => {
+                log(&format!(
+                    "report {seq} could not be built ({e}); skipping it"
+                ));
+                continue;
+            }
+        };
         drop(snapshot);
         if let Outcome::Stored(resp) = send_report(&client, &credential, seq, &body) {
             apply_response(&resp, &shared, &jobs);

@@ -9,6 +9,8 @@ mod http;
 mod model;
 mod netns;
 mod parse;
+mod probe;
+mod procdir;
 mod process;
 mod redact;
 mod sender;
@@ -101,7 +103,7 @@ fn run(args: Args) -> Result<(), String> {
                 args.hash_max_bytes,
                 args.clock_ticks,
             )?;
-            let snap = snapshot::take_snapshot(&cfg);
+            let snap = snapshot::take_snapshot(cfg);
             let mut out = BufWriter::new(io::stdout().lock());
             serde_json::to_writer(&mut out, &snap).map_err(|e| e.to_string())?;
             out.write_all(b"\n")

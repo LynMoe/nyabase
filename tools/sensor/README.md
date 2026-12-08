@@ -77,7 +77,7 @@ sudo tools/sensor/deploy/install.sh --inspector https://inspector.example --toke
 `nyabase-sensor` system user, enrolls as that user (only when there is no credential yet, or with `--reenroll`), and
 enables `deploy/nyabase-sensor.service`: ambient/bounding capabilities `CAP_SYS_PTRACE CAP_DAC_READ_SEARCH` only,
 `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`,
-`CPUQuota=50%`, `MemoryMax=512M`, `TasksMax=32`, `Nice=10`, idle IO. Do not add `ProtectProc=` / `ProcSubset=`: they hide
+`CPUQuota=50%`, `MemoryMax=512M`, `TasksMax=64`, `SystemCallFilter=~ptrace process_vm_readv process_vm_writev`, `Nice=10`, idle IO. Do not add `ProtectProc=` / `ProcSubset=`: they hide
 other processes. Checked: the same hardening properties on a transient unit (`systemd-run`, non-root, the two
 capabilities) produced the same snapshot as root (same processes, same hashed executables, same sockets), so
 `ProtectHome=yes` and friends do not hide `/proc/<pid>/exe` targets. The binary can be taken from the image:
@@ -87,7 +87,7 @@ capabilities) produced the same snapshot as root (same processes, same hashed ex
 
 Per process: `stat`, `status` (real uid, VmRSS), `cmdline`, `cgroup`, `maps` (executable `.so` mappings),
 `ns/net` and `ns/mnt` links, `fd/` links (socket inodes), and the executable **only through `/proc/<pid>/exe`**
-(readlink, `open` + `fstat`, streaming sha256, cached per (dev, ino, size, mtime) so a binary is hashed once).
+(readlink, `open` + `fstat`, streaming sha256, cached across snapshots per (dev, ino, size, mtime_ns, ctime_ns), entries unseen for 3 snapshots dropped).
 Per network namespace, once through any member pid: `net/tcp`, `tcp6`, `udp`, `udp6`, `net/dev`.
 Host: `sys/kernel/{hostname,osrelease,random/boot_id}`.
 
@@ -96,8 +96,18 @@ name contains password / passwd / pwd / secret / token / apikey / api_key / api-
 auth / credential / private_key; arguments shaped like `sk-`, `ghp_`/`gho_`/…, `github_pat_`, `AKIA…`, JWTs,
 `hf_`, `xoxb-`/`xoxp-` tokens; and the password in `scheme://user:PASS@host`. Capped at 64 arguments and 4 KiB.
 
-Caps (reported in `truncated` / `errors`, never fatal): 16384 processes, 4096 sockets per netns, 64 libraries
-per process, 8192 fds per process, 500 errors, 256 MiB per hashed file (`--hash-max-bytes`), 8 GiB hashed per run.
+Caps (reported in `truncated` / `errors`, never fatal): 16384 processes globally and 2048 per container (the global cap
+is shared round-robin between containers), 4096 sockets per netns (kept balanced over connected / listening / loopback, so
+a flood of one kind cannot hide the rest), 256 interfaces per netns, 64 libraries per process (512 B per path, 16 KiB per
+process), 8192 fds per process, 500 errors, 32 MiB serialized per snapshot (4 MiB per container; beyond it per-process
+detail and then whole processes are dropped), 256 MiB per hashed file (`--hash-max-bytes`), 8 GiB newly hashed per
+snapshot (cached hashes are free; files are hashed round-robin by container, smallest first).
+
+Blocking reads: per-process reads and hashing run on a probe thread with a deadline (2 s, plus size / 8 MiB/s for hashing).
+A process whose read times out is remembered (pid + start ticks) and from then on only its stat / status / namespaces are
+read; `truncated` says so. More than 16 blocked probe threads, or no completed snapshot within 5 intervals (at least
+2 minutes), makes the sensor exit so systemd restarts it. Snapshots are gzip-compressed as they are serialized; the outbox
+is bounded by count and by 64 MiB. A process whose leader thread exited is read through a live thread.
 
 ## What it never does
 
