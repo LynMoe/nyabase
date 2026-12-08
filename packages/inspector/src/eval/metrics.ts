@@ -1,6 +1,7 @@
 import type { KnowledgeBase } from '../kb/format.js';
 import type { InvestigationVerdict } from '../llm/contract.js';
 import type { InvestigationTrace } from '../llm/investigate.js';
+import { resolveFamily } from '../kb/families.js';
 
 /** One stored result line: what a model answered for a case. */
 export interface EvalRecord {
@@ -88,7 +89,9 @@ export function computeMetrics(model: string, records: EvalRecord[], kb: Knowled
     }
     if (r.label.family !== null) {
       familyCases++;
-      if (norm(r.verdict?.family ?? null) === norm(r.label.family)) familyCorrect++;
+      // Aliases count: "mihomo" is the KB family "clash".
+      const said = resolveFamily(kb, r.verdict?.family ?? null) ?? norm(r.verdict?.family ?? null);
+      if (said === (resolveFamily(kb, r.label.family) ?? norm(r.label.family))) familyCorrect++;
     }
     if (r.trace.jsonValid) jsonValid++;
     toolCalls += r.trace.toolCalls.length;

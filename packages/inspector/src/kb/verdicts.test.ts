@@ -1,3 +1,4 @@
+import { resolveFamily } from './families.js';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_KB } from '../llm/fixture-kb.test-helper.js';
 import { parseVerdictsJsonl, resolveVerdicts, serializeVerdict, verdictProblems, zBinaryVerdict } from './verdicts.js';
@@ -56,5 +57,20 @@ describe('verdict store', () => {
   it('round-trips through serializeVerdict', () => {
     const [v] = parseVerdictsJsonl(line({ note: 'ok' }));
     expect(parseVerdictsJsonl(serializeVerdict(v!))).toEqual([v]);
+  });
+});
+
+describe('resolveFamily', () => {
+  const kb = { families: [
+    { id: 'clash', category: 'proxy_client', name: 'Clash', aliases: ['mihomo', 'clash-meta'], domains: [], goModules: [], notes: '' },
+    { id: 'frp', category: 'tunnel', name: 'frp', aliases: ['frpc', 'frps'], domains: [], goModules: [], notes: '' },
+  ] };
+  it('matches ids and aliases case-insensitively, within a category when given', () => {
+    expect(resolveFamily(kb, 'Mihomo')).toBe('clash');
+    expect(resolveFamily(kb, ' clash ')).toBe('clash');
+    expect(resolveFamily(kb, 'frpc', 'tunnel')).toBe('frp');
+    expect(resolveFamily(kb, 'frpc', 'proxy_client')).toBeNull();
+    expect(resolveFamily(kb, 'sish')).toBeNull();
+    expect(resolveFamily(kb, null)).toBeNull();
   });
 });

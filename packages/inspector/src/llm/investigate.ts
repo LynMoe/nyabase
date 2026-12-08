@@ -1,4 +1,5 @@
 import type { KnowledgeBase } from '../kb/format.js';
+import { resolveFamily } from '../kb/families.js';
 import { BENIGN_CATEGORY, modelVerdict, type BinaryVerdict } from '../kb/verdicts.js';
 import type { UndecidedGroup } from '../pipeline/groups.js';
 import type { ChatClient, ChatMessage, ChatResult } from './client.js';
@@ -165,8 +166,8 @@ export async function investigate(options: InvestigateOptions): Promise<Investig
  * type has no way to say otherwise) and explainsProcess is false: a suggestion decides nothing.
  * Null when there is nothing to store: no hash (path groups), interpreter groups (a verdict is
  * per binary, and python3 says nothing about one script), or a category the KB lacks
- * ("unknown" included). A family the KB does not have for that category is dropped (the note
- * keeps the claim).
+ * ("unknown" included). The family is matched by id or alias within that category; one the KB
+ * does not have is dropped (the note keeps the claim).
  */
 export function verdictSuggestion(
   group: Pick<UndecidedGroup, 'sha256' | 'interpreter'>,
@@ -177,7 +178,7 @@ export function verdictSuggestion(
 ): BinaryVerdict | null {
   if (group.sha256 === null || group.interpreter) return null;
   if (verdict.category !== BENIGN_CATEGORY && !kb.categories.some((c) => c.id === verdict.category)) return null;
-  const family = kb.families.find((f) => f.id === verdict.family && f.category === verdict.category)?.id ?? null;
+  const family = resolveFamily(kb, verdict.family, verdict.category);
   const claimed = verdict.family !== null && family === null ? ` [family claimed: ${verdict.family}]` : '';
   const rationale = verdict.rationale.split(/\s+/).join(' ').slice(0, 300);
   return modelVerdict({
