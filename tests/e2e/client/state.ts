@@ -38,6 +38,8 @@ export interface RunState {
   rootSizeBytes: number;
   /** Free LAN address the preflight probe instance takes. */
   probeAddress: string;
+  /** Present when `up` started the inspector and the sensors (E2E_INSPECTION != 0). */
+  inspection?: { enabled: true; sensorIntervalSeconds: number };
 }
 
 function runDirFromEnv(): string | null {

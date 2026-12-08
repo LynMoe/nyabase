@@ -11,9 +11,9 @@
 #     tables, once no other nyabase agent runs on the host.
 # Anything else on the host is left alone.
 # Args: <server ids, comma separated> <instances, comma separated or ->
-#       <pool/volume pairs, comma separated or -> <agent unit name>
+#       <pool/volume pairs, comma separated or -> <agent unit name> <sensor unit name>
 set -uo pipefail
-sids_csv="$1"; instances_csv="$2"; volumes_csv="$3"; agent_unit="$4"
+sids_csv="$1"; instances_csv="$2"; volumes_csv="$3"; agent_unit="$4"; sensor_unit="${5:-}"
 rc=0
 
 # Stop the agent first so nothing re-creates what is deleted below.
@@ -21,6 +21,13 @@ if [[ "$agent_unit" =~ ^nyabase-e2e-agent-[0-9]{14}-[0-9a-f]{4}-s[0-9]+$ ]]; the
   systemctl stop "$agent_unit" >/dev/null 2>&1 || true
   systemctl reset-failed "$agent_unit" >/dev/null 2>&1 || true
   rm -rf "/var/tmp/$agent_unit" || rc=1
+fi
+
+# The run's sensor (inspection): unit and directory only.
+if [[ "$sensor_unit" =~ ^nyabase-e2e-sensor-[0-9]{14}-[0-9a-f]{4}-s[0-9]+$ ]]; then
+  systemctl stop "$sensor_unit" >/dev/null 2>&1 || true
+  systemctl reset-failed "$sensor_unit" >/dev/null 2>&1 || true
+  rm -rf "/var/tmp/$sensor_unit" || rc=1
 fi
 
 declare -A owners=() candidates=()

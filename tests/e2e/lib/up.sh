@@ -142,6 +142,12 @@ cmd_up() {
 
   log "creating database $DB_NAME"
   pg_admin -c "CREATE DATABASE \"$DB_NAME\""
+  local inspector_token=""
+  if inspection_enabled; then
+    build_inspection
+    prepare_inspector
+    inspector_token="$(sed -n 's/^INSPECTOR_TOKEN=//p' "$RUN_DIR/inspector.env")"
+  fi
 
   local jwt key ssh_token http_token admin_password name idx suffix
   jwt="$(openssl rand -hex 32)"; key="$(openssl rand -hex 32)"
@@ -173,6 +179,7 @@ cmd_up() {
     NYABASE_CONFIG_FILE="$RUN_DIR/no-config.yaml" DATABASE_URL="$(run_db_url)" \
     JWT_SECRET="$jwt" JWT_EXPIRES_IN=12h SSH_KEY_ENCRYPTION_SECRET="$key" ADMIN_INIT_PASSWORD="$admin_password" \
     SSH_PROXY_TOKEN="$ssh_token" HTTP_PROXY_TOKEN="$http_token" AUTH_COOKIE_SECURE=false \
+    ${inspector_token:+INSPECTOR_TOKEN="$inspector_token"} \
     INCUS_PREFLIGHT_IMAGE_ALIAS="$E2E_IMAGE_ALIAS" \
     INCUS_PREFLIGHT_IMAGE_FINGERPRINT="$E2E_PREFLIGHT_IMAGE_FINGERPRINT" \
     INCUS_PREFLIGHT_SOURCE_SERVER="$E2E_IMAGE_SOURCE_URL" INCUS_IMAGE_SOURCE_URL="$E2E_IMAGE_SOURCE_URL" \
@@ -193,5 +200,12 @@ cmd_up() {
   start_agents
   log "registering the rest of the lab (pools, IP pool, shared backend, image, preflight)"
   bootstrap finish
+  if inspection_enabled; then
+    log "starting the inspector and one sensor per lab host"
+    start_inspector
+    bootstrap_inspection
+    start_sensors
+    record_inspection_state
+  fi
   log "up: run $RUN_ID is ready; \`bash tests/e2e/e2e.sh run\` executes the scenarios"
 }
