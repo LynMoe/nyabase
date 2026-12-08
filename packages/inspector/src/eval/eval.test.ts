@@ -139,14 +139,23 @@ describe('corpus cases', () => {
     writeFileSync(join(dir, 'facts', `${facts.sha256}.json`), JSON.stringify(facts));
     const miner = goBinary('c'.repeat(64), 'example.com/miner', []);
     writeFileSync(join(dir, 'facts', `${miner.sha256}.json`), JSON.stringify(miner));
+    const pingtunnel = goBinary('e'.repeat(64), 'example.com/icmp-tunnel', []);
+    const ripgrep = goBinary('f'.repeat(64), 'example.com/search', []);
+    for (const b of [pingtunnel, ripgrep]) writeFileSync(join(dir, 'facts', `${b.sha256}.json`), JSON.stringify(b));
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify([
       { family: 'mihomo', version: 'v1', assetUrl: 'https://example.invalid/x', file: 'mihomo', sha256: facts.sha256, size: 1 },
       { family: 'xmrig', version: 'v6', assetUrl: 'https://example.invalid/y', file: 'xmrig', sha256: miner.sha256, size: 1 },
       { family: 'no-such-family', version: 'v1', assetUrl: 'https://example.invalid/z', file: 'z', sha256: 'd'.repeat(64), size: 1 },
+      { family: 'pingtunnel', file: 'pingtunnel', sha256: pingtunnel.sha256, category: 'tunnel' },
+      { family: 'ripgrep', file: 'rg', sha256: ripgrep.sha256, category: 'benign' },
+      { family: 'odd', file: 'odd', sha256: facts.sha256, category: 'no_such_category' },
     ]));
     const { cases, skipped } = casesFromCorpus(dir, shipped);
-    expect(cases).toHaveLength(6);
-    expect(skipped).toHaveLength(1);
+    expect(cases).toHaveLength(12);
+    expect(skipped).toHaveLength(2);
+    // Held-out tools the KB does not know keep their own category and no family.
+    expect(cases.filter((c) => c.origin.includes('pingtunnel (not in KB)')).map((c) => c.label)).toEqual(Array(3).fill({ category: 'tunnel', family: null, by: 'provisional' }));
+    expect(cases.filter((c) => c.origin.includes('ripgrep (not in KB)')).map((c) => c.label.category)).toEqual(['benign', 'benign', 'benign']);
     const clash = cases.filter((c) => c.id.startsWith('corpus-bbbbbbbb'));
     expect(clash.every((c) => c.label.category === 'proxy_client' && c.label.family === 'clash')).toBe(true);
     const comms = clash.map((c) => c.context!.processes[0]!.comm);
