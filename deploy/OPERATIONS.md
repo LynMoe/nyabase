@@ -2141,7 +2141,9 @@ Backend 只多一个配置项 `inspector.token`（`INSPECTOR_TOKEN`），为空�
 ### 升级与回滚
 
 巡查器与 Backend 版本独立：改 `NYABASE_INSPECTOR_VERSION` 后 `docker compose up -d --no-build inspector`。它自己的库只追加迁移（`packages/inspector/migrations`）。
-关闭：删掉 `COMPOSE_PROFILES` 后 `docker compose up -d --remove-orphans`，并清空 `INSPECTOR_TOKEN`（Backend 重建）；传感器连不上巡查器时只会按退避重试，不影响主机。
+关闭：先 `docker compose --profile inspection rm -sf inspector`（关掉 profile 的服务不算 orphan，`up -d --remove-orphans` 不会停它，而它挂着 docker socket），
+再删掉 `COMPOSE_PROFILES`、清空 `INSPECTOR_TOKEN` 并 `docker compose up -d`（Backend 重建），去掉 nginx 的 `location /api/sensor/` 并 reload，
+最后在各主机上按上文卸载传感器（传感器连不上巡查器时只会按退避重试，不影响主机，但没有理由留着）。
 
 ## Workload images
 

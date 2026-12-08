@@ -410,9 +410,9 @@ lab 场景 API 测试，不在 CI 里跑；CI 只跑 `pnpm e2e:check`（e2e 包 
   帧上限 `INSPECTION_CONTROL_MAX_FRAME_BYTES`（ws `maxPayload`，超出 1009），存活检测复用 `ProxyControlHeartbeat`。
 - **清单（inventory）**：hello 之后与每次变化后整份发送（`inspection-inventory.read-model.ts` 一个 repeatable-read 快照；单飞 + 脏位合并，同一连接上内容不变不重发，`revision` 每发一份加一，无定时轮询库）。
   触发走 `ProxySnapshotNotifierService` 的 `inspection` 通道（用户 / 分享 / 容器改名 / 服务器删除沿用既有信号；容器创建、电源动作、删除完成、服务器创建 / 改名额外发 `invalidate(reason, ['inspection'])`，只通知该通道）。
-  容器 `status` 是最后一次观测（SSH 路由观测，每次观测都会 notify），不是期望值。读失败 5 秒后重试一次，之后等下一个信号。
+  容器 `status` 是最后一次观测（SSH 路由观测，每次观测都会 notify），不是期望值。读失败 5 秒后重试一次（每个信号至多一次），之后等下一个信号。
 - **管理网关**：`/api/admin/inspection/*` 原样转发给巡查器（`inspection-gateway.controller.ts`），Backend 不解释路径、类别或 body。角色用 common 的 `inspectionGatewayMinimumRole`（GET user_admin，其余 admin），
-  `http-api-roles.contract.test.ts` 固定。非 GET 写审计 `inspection.gateway`（方法、路径、应答状态；GET 不审计；失败也记）。无巡查器 503 `INSPECTOR_UNAVAILABLE`，超时 504 `INSPECTOR_TIMEOUT`（`INSPECTION_GATEWAY_TIMEOUT_MS`）。
+  `http-api-roles.contract.test.ts` 固定。非 GET 写审计 `inspection.gateway`（方法、路径、应答状态，以及 body 里白名单键 `serverId` / `category` / `family` 的字符串值；从不记应答；GET 不审计；失败也记）。无巡查器 503 `INSPECTOR_UNAVAILABLE`，超时 504 `INSPECTOR_TIMEOUT`（`INSPECTION_GATEWAY_TIMEOUT_MS`）。
   `/admin/*` 路由对代操作的普通用户是 403，所以代操作请求到不了网关（`caller.impersonatorId` 仍照实转发）。
 - **没有 `inspector.token` 时整个模块惰性**：升级请求 503，网关 503。令牌是 common 配置定义里的 `inspector.token`（环境变量 `INSPECTOR_TOKEN`，格式同代理令牌，机密、不可在线编辑），默认空。
 - P0 没有 hold、没有执行动作；其他模块不得 import `inspection/`（它只依赖 platform / iam / proxy-snapshots / incus / containers 的纯函数）。

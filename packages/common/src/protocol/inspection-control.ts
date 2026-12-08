@@ -84,6 +84,13 @@ export const zInspectionInventoryWorkload = z.object({
 }).strict();
 export type InspectionInventoryWorkload = z.infer<typeof zInspectionInventoryWorkload>;
 
+/**
+ * P0 (shadow mode) reads only what attribution and the admin views need: each
+ * workload's containerId, name, serverId and ownerId, server names and
+ * usernames. The rest (sharees, routedIp, status, powerIntent, image) is for the
+ * disposition phase of the design (who to notify, which address to restrict,
+ * whether a stop is meaningful) and is not otherwise used yet.
+ */
 export const zInspectionInventory = z.object({
   generatedAt: z.string().datetime(),
   /** Grows with every inventory this Backend process sends; the inspector keeps the newest. */

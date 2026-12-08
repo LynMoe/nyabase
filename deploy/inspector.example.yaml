@@ -16,7 +16,7 @@ artifacts:
   # Executables kept for analysis (LRU; ones waiting for analysis are never evicted).
   maxBytes: 21474836480
 model:
-  # Investigations of undecided binaries by a model behind a LiteLLM gateway: an
+  # Investigations of undecided binaries by a model behind a LiteLLM endpoint: an
   # env file with LITELLM_BASE_URL and LITELLM_API_KEY, mode 0400, owned by uid
   # 10002, inside the data directory. Suggestions are weak evidence only.
   enabled: false

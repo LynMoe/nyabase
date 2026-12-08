@@ -88,6 +88,11 @@ export interface InspectionOverviewDto {
     activeFindings: Record<InspectionGrade, number>;
     /** Active prohibited findings (allowed and grey categories excluded) by category id. */
     prohibitedByCategory: Record<string, number>;
+    /**
+     * Undecided groups in the latest snapshots: a binary, or for an interpreter one
+     * (binary, script) pair, or a process without a hash. Not the same count as
+     * GET /binaries?state=undecided, which lists binaries.
+     */
     undecidedBinaries: number;
     artifactsPending: number;
   };

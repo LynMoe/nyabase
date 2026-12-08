@@ -51,7 +51,7 @@ describe.skipIf(!TEST_DATABASE_URL)('inspector service', () => {
       expect(unknown.status).toBe(404);
       const created = await ask<{ token: string; expiresAt: string; command: string }>('POST', '/sensor-enrollments', admin, {}, { serverId: SERVER_A });
       expect(created.status).toBe(201);
-      expect(created.body.command).toBe(`nyabase-sensor-install https://inspector.test ${created.body.token}`);
+      expect(created.body.command).toBe(`./install.sh --inspector https://inspector.test --token ${created.body.token} --binary ./nyabase-sensor`);
 
       const enrollBody = { token: created.body.token, hostname: 'lab-1', bootId: 'b', sensorVersion: '0.1.0' };
       const first = await post(`${t.url}/api/sensor/enroll`, enrollBody);

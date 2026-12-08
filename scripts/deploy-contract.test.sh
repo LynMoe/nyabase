@@ -293,11 +293,12 @@ for deployment_file in \
   deploy/postgres-app-role.sh \
   deploy/OPERATIONS.md; do
   # Host network routing (netplan `via: <GATEWAY>`, networkd `Gateway=`) is not
-  # the retired Backend gateway module.
+  # the retired Backend gateway module, and the container inspector's own
+  # INSPECTOR_DATA_DIR is not the retired runtime's data directory.
   if rg -n -i \
     '(^|[^[:alnum:]_])gateway([^[:alnum:]_]|$)|dockerd|dockerRoot|remote[-_]fs|data[-_]dir|workflow|agent[-_]task' \
     "$deployment_file" \
-    | rg -v '<GATEWAY>|Gateway=' ; then
+    | rg -v '<GATEWAY>|Gateway=|INSPECTOR_DATA_DIR' ; then
     echo "obsolete runtime terminology remains in $deployment_file" >&2
     exit 1
   fi

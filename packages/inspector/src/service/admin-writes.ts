@@ -61,7 +61,7 @@ export async function createEnrollment(deps: AdminDeps, caller: InspectionGatewa
   if (inventory && !new InventoryView(inventory).hasServer(serverId)) throw new HttpError(404, 'SERVER_NOT_FOUND', 'no such server in the Backend inventory');
   const { token, expiresAt } = await deps.sensors.createEnrollment(serverId, caller.username, (deps.now ?? (() => new Date()))());
   await deps.adminLog.record(caller, 'sensor.enrollment', serverId);
-  return { token, expiresAt: expiresAt.toISOString(), command: `nyabase-sensor-install ${deps.publicUrl} ${token}` };
+  return { token, expiresAt: expiresAt.toISOString(), command: `./install.sh --inspector ${deps.publicUrl} --token ${token} --binary ./nyabase-sensor` };
 }
 
 export async function deleteSensor(deps: AdminDeps, caller: InspectionGatewayCaller, id: string): Promise<void> {

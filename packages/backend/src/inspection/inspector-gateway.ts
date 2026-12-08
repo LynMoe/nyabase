@@ -92,6 +92,8 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
   private inventoryInFlight: Promise<void> | null = null;
   private inventoryDirty = false;
   private inventoryRetryTimer: NodeJS.Timeout | null = null;
+  /** The one retry after a failed read is spent; the next signal (sendInventory) earns another. */
+  private inventoryRetrySpent = false;
   private unregisterListener: (() => void) | null = null;
   private destroyed = false;
 
@@ -211,6 +213,11 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
    * Unchanged content is not sent twice on one connection.
    */
   sendInventory(): Promise<void> {
+    this.inventoryRetrySpent = false;
+    return this.requestInventory();
+  }
+
+  private requestInventory(): Promise<void> {
     if (this.destroyed) return Promise.resolve();
     this.inventoryDirty = true;
     if (this.inventoryInFlight) return this.inventoryInFlight;
@@ -244,7 +251,10 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
         });
       } catch (error) {
         this.logger.warn(`Inspection inventory failed: ${errorMessage(error)}`);
-        this.scheduleInventoryRetry();
+        if (!this.inventoryRetrySpent) {
+          this.inventoryRetrySpent = true;
+          this.scheduleInventoryRetry();
+        }
       }
     }
   }
@@ -253,7 +263,7 @@ export class InspectorGateway implements OnModuleInit, OnModuleDestroy {
     if (this.inventoryRetryTimer || this.destroyed) return;
     this.inventoryRetryTimer = setTimeout(() => {
       this.inventoryRetryTimer = null;
-      void this.sendInventory();
+      void this.requestInventory();
     }, INSPECTOR_INVENTORY_RETRY_MS);
     this.inventoryRetryTimer.unref();
   }

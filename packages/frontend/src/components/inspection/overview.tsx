@@ -29,7 +29,7 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile icon={Boxes} label="工作负载" value={String(counts.workloads)} sub="巡查范围内的容器" />
         <MetricTile icon={Activity} label="进程" value={String(counts.processes)} sub="最近一次快照" />
-        <MetricTile icon={FileQuestion} label="未裁决二进制" value={String(counts.undecidedBinaries)} sub="尚无裁决" />
+        <MetricTile icon={FileQuestion} label="未裁决对象" value={String(counts.undecidedBinaries)} sub="二进制，解释器按脚本分开计" />
         <MetricTile icon={Hourglass} label="待取样文件" value={String(counts.artifactsPending)} sub="等待传感器上传" />
       </div>
       <SectionCard title="活跃发现" description="最近一次快照里仍在的发现，按置信度分级" testId="inspection-active-findings">

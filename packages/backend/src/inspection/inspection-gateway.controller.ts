@@ -39,6 +39,14 @@ interface GatewayResponse {
 /** Not in the shared `AuditAction` enum (packages/common); the value is the audit row's action. */
 const INSPECTION_GATEWAY_AUDIT_ACTION = AuditAction.InspectionGateway;
 const ROUTE_PREFIX = '/admin/inspection';
+/**
+ * Body keys whose short string values go into the audit row of a write, so the
+ * audit shows which server got a sensor or which category a verdict set. A plain
+ * allow-list: the Backend still does not interpret the body, and the response
+ * (an enrollment token, say) is never recorded.
+ */
+const AUDITED_BODY_KEYS = ['serverId', 'category', 'family'] as const;
+const AUDITED_VALUE_MAX = 128;
 
 /**
  * `/api/admin/inspection/*` is forwarded to the container inspector over its
@@ -162,11 +170,22 @@ export class InspectionGatewayController {
         method: call.method,
         path: call.path,
         status,
+        ...auditedBody(call.body),
       });
     } catch (error) {
       this.logger.warn(`Audit of ${call.method} ${call.path} failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+}
+
+function auditedBody(body: unknown): Record<string, string> {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return {};
+  const out: Record<string, string> = {};
+  for (const key of AUDITED_BODY_KEYS) {
+    const value = (body as Record<string, unknown>)[key];
+    if (typeof value === 'string') out[key] = value.slice(0, AUDITED_VALUE_MAX);
+  }
+  return out;
 }
 
 function hasDotSegment(path: string): boolean {

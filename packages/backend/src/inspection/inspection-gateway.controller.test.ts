@@ -54,14 +54,14 @@ describe('InspectionGatewayController', () => {
     });
   });
 
-  it('audits a write that failed with the error status', async () => {
+  it('audits a write that failed with the error status and the allow-listed body keys', async () => {
     const { controller, log, response, req } = setup(new ServiceUnavailableException({ code: 'INSPECTOR_UNAVAILABLE' }));
     await expect(controller.put(
-      req('/api/admin/inspection/binaries/abc/verdict', { verdict: 'allowed' }) as never,
+      req('/api/admin/inspection/binaries/abc/verdict', { category: 'tunnel', family: 7, note: 'free text' }) as never,
       response as never, actor, user,
     )).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(log).toHaveBeenCalledWith(USER_ID, 'inspection.gateway', null, null, {
-      method: 'PUT', path: '/binaries/abc/verdict', status: 503,
+      method: 'PUT', path: '/binaries/abc/verdict', status: 503, category: 'tunnel',
     });
   });
 

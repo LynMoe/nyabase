@@ -10,7 +10,7 @@ import {
   INSPECTION_GATEWAY_MAX_RESPONSE_BYTES,
   type InspectionInventory,
 } from '@nyabase/common';
-import { InspectorGateway } from './inspector-gateway.js';
+import { INSPECTOR_INVENTORY_RETRY_MS, InspectorGateway } from './inspector-gateway.js';
 import type { InspectionInventorySnapshot } from './inspection-inventory.service.js';
 
 const TOKEN = 'inspector-token-'.padEnd(40, 'x');
@@ -279,6 +279,26 @@ describe('InspectorGateway inventory', () => {
     await harness.listeners.get('inspection')!('same');
     expect(harness.read).toHaveBeenCalledTimes(3);
     expect(client.frames.filter((frame) => frame.kind === 'inventory')).toHaveLength(0);
+  });
+
+  it('retries a failed read once, and a new signal earns one more retry', async () => {
+    const client = await admitted();
+    vi.useFakeTimers();
+    try {
+      harness.read.mockRejectedValue(new Error('db down'));
+      await harness.listeners.get('inspection')!('x');
+      expect(harness.read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(INSPECTOR_INVENTORY_RETRY_MS);
+      expect(harness.read).toHaveBeenCalledTimes(3); // the one retry
+      await vi.advanceTimersByTimeAsync(INSPECTOR_INVENTORY_RETRY_MS * 4);
+      expect(harness.read).toHaveBeenCalledTimes(3); // and no more
+      harness.read.mockResolvedValue(snapshot('fresh'));
+      await harness.listeners.get('inspection')!('y');
+      expect(harness.read).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await client.next('inventory')).revision).toBe(2);
   });
 
   it('sends the full inventory again to a new connection', async () => {

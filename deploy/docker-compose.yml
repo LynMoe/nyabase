@@ -274,7 +274,7 @@ services:
     mem_limit: ${INSPECTOR_MEMORY_LIMIT:-1g}
     pids_limit: ${INSPECTOR_PIDS_LIMIT:-256}
     networks:
-      # edge: the loopback publish and the model gateway; control-plane:
+      # edge: the loopback publish and the model endpoint (LiteLLM); control-plane:
       # PostgreSQL and the Backend.
       - edge
       - control-plane

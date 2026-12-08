@@ -35,7 +35,7 @@ export function SensorEnrollmentSecret({ enrollment }: { enrollment: InspectionS
       </div>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">在服务器上以 root 执行</p>
+          <p className="text-xs text-muted-foreground">在服务器上的传感器安装包目录里以 root 执行（巡查地址是自签证书时加 --ca &lt;CA 文件&gt;）</p>
           <Button size="sm" variant="outline" onClick={() => { void copyWithToast(enrollment.command, '安装命令'); }}>
             <Copy className="h-3.5 w-3.5" />复制命令
           </Button>
