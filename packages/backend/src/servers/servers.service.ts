@@ -106,6 +106,7 @@ export class ServersService {
         slug: server.slug,
         reservedCpus: input.reservedCpus,
       });
+      afterCommit(transaction, () => this.proxySnapshots.invalidate('server_created', ['inspection']));
       return { row: server, enrollment: await this.enrollment.issueInTransaction(transaction, server.id) };
     });
     return { ...(await this.toDtos([row]))[0]!, enrollment };
@@ -225,6 +226,7 @@ export class ServersService {
       // Containers on this server move off newly reserved CPUs (and onto freed ones),
       // and pick up a new name for their shell prompt.
       const renamed = input.name !== undefined && input.name !== current.name;
+      if (renamed) afterCommit(transaction, () => this.proxySnapshots.invalidate('server_renamed', ['inspection']));
       if (input.reservedCpus !== undefined || renamed) afterCommit(transaction, () => this.wake.wake({ reason: 'scan' }));
       return updated;
     });

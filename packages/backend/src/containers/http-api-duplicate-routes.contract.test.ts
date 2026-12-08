@@ -46,6 +46,7 @@ describe('HTTP API route uniqueness', () => {
       'container-scripts',
       'firewall-rules',
       'grant-bundles',
+      'inspection',
       'ip-pools',
       'metrics',
       'ssh-proxy',

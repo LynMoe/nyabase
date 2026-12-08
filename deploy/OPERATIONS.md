@@ -133,6 +133,10 @@ openssl rand -hex 32   # ssh.proxyToken
 - `http.proxyToken` and `ssh.proxyToken`: 32–1024 character ASCII using only
   letters, digits, `_`, or `-`. `openssl rand -hex 32` is valid. The HTTP and
   SSH WebSocket handlers refuse to start with an empty token.
+- `INSPECTOR_TOKEN` (environment only, no YAML key): same format, but optional.
+  The container inspector connects in to `/ws/inspector` with it; unset leaves
+  the endpoint closed and `/api/admin/inspection/*` answers 503
+  `INSPECTOR_UNAVAILABLE`.
 
 `runtime.nodeEnv` (`NODE_ENV`) defaults to `production`: an unset value gets the
 production checks above. The insecure development fallbacks (a built-in JWT

@@ -24,4 +24,20 @@ describe('ProxySnapshotNotifierService', () => {
     unregister();
     expect(() => service.register('ssh', vi.fn())).not.toThrow();
   });
+
+  it('invalidates only the named channels when asked to', () => {
+    const service = new ProxySnapshotNotifierService();
+    const ssh = vi.fn().mockResolvedValue(undefined);
+    const inspection = vi.fn().mockResolvedValue(undefined);
+    service.register('ssh', ssh);
+    service.register('inspection', inspection);
+
+    service.invalidate('container_created', ['inspection']);
+    expect(inspection).toHaveBeenCalledWith('container_created');
+    expect(ssh).not.toHaveBeenCalled();
+
+    service.invalidate('container_renamed');
+    expect(ssh).toHaveBeenCalledOnce();
+    expect(inspection).toHaveBeenCalledTimes(2);
+  });
 });

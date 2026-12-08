@@ -30,6 +30,7 @@ import {
 } from '@nyabase/common';
 import type { NyabaseDatabase } from '../platform/persistence-pg/database.types.js';
 import { nullableNumber, numberValue } from '../platform/domain-utils.js';
+import { afterCommit } from '../platform/post-commit.js';
 import { PgTransactionManager } from '../platform/persistence-pg/transaction.js';
 import { lockOwnerServerQuota } from '../platform/persistence-pg/advisory-locks.js';
 import { AccessResolverService } from '../iam/access-resolver.service.js';
@@ -145,6 +146,8 @@ export class ContainerControlService {
       (transaction) => this.creator.admit(transaction, actor, request, id),
       { isolationLevel: 'serializable', maxAttempts: 5 },
     );
+    // The inspector's inventory lists every container, including this new one.
+    this.proxySnapshots.invalidate('container_created', ['inspection']);
     return acceptedIntent(result.intent);
   }
 
@@ -569,6 +572,7 @@ export class ContainerControlService {
       },
     }, transaction);
     await this.audit.append(transaction, actor.userId, auditActionFor(action), containerId, 'container');
+    afterCommit(transaction, () => this.proxySnapshots.invalidate('container_power_changed', ['inspection']));
     return acceptedIntent(intent);
   }
 
