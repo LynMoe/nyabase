@@ -1,0 +1,102 @@
+import { readFileSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
+import { z } from 'zod';
+import { defaultKbDir } from '../kb/default-dir.js';
+
+/*
+ * Service configuration: a YAML file (`inspector serve --config FILE`) with environment
+ * overrides for the deployment-specific values. Secrets never live in the YAML: the Backend
+ * token is `INSPECTOR_TOKEN` (env only), the model gateway key is read from an env file whose
+ * path the config names.
+ */
+
+const GIB = 1024 ** 3;
+
+export const zInspectorConfig = z.object({
+  /** The sensor API: plain HTTP, TLS is terminated by a reverse proxy in front of it. */
+  listen: z.object({
+    address: z.string().default('127.0.0.1'),
+    port: z.number().int().min(0).max(65535).default(8480),
+  }).default({ address: '127.0.0.1', port: 8480 }),
+  /** The URL sensors reach this service on (the reverse proxy), used in the install command. */
+  publicUrl: z.string().default('https://inspector.example.invalid'),
+  /** The inspector's own PostgreSQL database, never nyabase's. */
+  databaseUrl: z.string().min(1),
+  backend: z.object({
+    /** wss://<backend>/ws/inspector */
+    url: z.string().min(1),
+  }),
+  kbDir: z.string().default(() => defaultKbDir()),
+  /** Artifacts (executables the sensors uploaded) and temporary uploads. */
+  dataDir: z.string().min(1),
+  analyzer: z.object({
+    image: z.string().default('nyabase-analyzer:latest'),
+    docker: z.string().default('docker'),
+    concurrency: z.literal(1).default(1),
+    batchTimeoutSeconds: z.number().int().positive().default(2400),
+    /** Executables larger than this are not fetched (the analyzer's own limit is 512 MiB). */
+    maxArtifactBytes: z.number().int().positive().default(512 * 1024 * 1024),
+  }).default({ image: 'nyabase-analyzer:latest', docker: 'docker', concurrency: 1, batchTimeoutSeconds: 2400, maxArtifactBytes: 512 * 1024 * 1024 }),
+  sensor: z.object({
+    /** Seconds between reports. */
+    intervalSeconds: z.number().int().min(10).max(3600).default(60),
+    /** Cadence while artifact requests are pending. */
+    pendingIntervalSeconds: z.number().int().min(10).max(3600).default(10),
+  }).default({ intervalSeconds: 60, pendingIntervalSeconds: 10 }),
+  artifacts: z.object({
+    maxBytes: z.number().int().positive().default(20 * GIB),
+  }).default({ maxBytes: 20 * GIB }),
+  model: z.object({
+    enabled: z.boolean().default(false),
+    /** An env file with LITELLM_BASE_URL / LITELLM_API_KEY (see src/llm/env.ts). */
+    envFile: z.string().nullable().default(null),
+    name: z.string().nullable().default(null),
+    maxInvestigationsPerHour: z.number().int().positive().default(20),
+  }).default({ enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20 }),
+}).strict();
+export type InspectorConfig = z.infer<typeof zInspectorConfig>;
+
+export interface ServiceSecrets {
+  /** Bearer token of the Backend control link. */
+  inspectorToken: string;
+}
+
+/** Environment overrides: INSPECTOR_DATABASE_URL, INSPECTOR_BACKEND_URL, INSPECTOR_LISTEN_ADDRESS, INSPECTOR_PORT, INSPECTOR_PUBLIC_URL, INSPECTOR_DATA_DIR, INSPECTOR_KB_DIR. */
+export function applyEnv(raw: Record<string, unknown>, env: NodeJS.ProcessEnv): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  const section = (name: string): Record<string, unknown> => {
+    const current = out[name];
+    const copy = typeof current === 'object' && current !== null ? { ...(current as Record<string, unknown>) } : {};
+    out[name] = copy;
+    return copy;
+  };
+  if (env.INSPECTOR_DATABASE_URL) out.databaseUrl = env.INSPECTOR_DATABASE_URL;
+  if (env.INSPECTOR_PUBLIC_URL) out.publicUrl = env.INSPECTOR_PUBLIC_URL;
+  if (env.INSPECTOR_DATA_DIR) out.dataDir = env.INSPECTOR_DATA_DIR;
+  if (env.INSPECTOR_KB_DIR) out.kbDir = env.INSPECTOR_KB_DIR;
+  if (env.INSPECTOR_BACKEND_URL) section('backend').url = env.INSPECTOR_BACKEND_URL;
+  if (env.INSPECTOR_LISTEN_ADDRESS) section('listen').address = env.INSPECTOR_LISTEN_ADDRESS;
+  if (env.INSPECTOR_PORT) section('listen').port = Number(env.INSPECTOR_PORT);
+  return out;
+}
+
+export function parseConfig(text: string, env: NodeJS.ProcessEnv = process.env): InspectorConfig {
+  const doc = parseYaml(text) as unknown;
+  const raw = typeof doc === 'object' && doc !== null && !Array.isArray(doc) ? (doc as Record<string, unknown>) : {};
+  const parsed = zInspectorConfig.safeParse(applyEnv(raw, env));
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`);
+    throw new Error(`invalid inspector configuration:\n${issues.join('\n')}`);
+  }
+  return parsed.data;
+}
+
+export function loadConfig(file: string, env: NodeJS.ProcessEnv = process.env): InspectorConfig {
+  return parseConfig(readFileSync(file, 'utf8'), env);
+}
+
+export function loadSecrets(env: NodeJS.ProcessEnv = process.env): ServiceSecrets {
+  const token = env.INSPECTOR_TOKEN;
+  if (!token) throw new Error('INSPECTOR_TOKEN is not set (the Backend control link token)');
+  return { inspectorToken: token };
+}

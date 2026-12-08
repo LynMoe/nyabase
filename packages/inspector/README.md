@@ -103,3 +103,55 @@ one `investigate` builds). Tests use the small fixture KB in `src/__fixtures__/k
 4. `inspector analyze` → findings report; `inspector investigate` runs the
    model on the undecided binaries; `inspector eval-cases` + `inspector eval` compare models
    on labelled cases.
+
+## Online service (`inspector serve`, phase P0: shadow mode)
+
+Decisions are recorded, nothing is enforced. One process: the sensor HTTP API, processing, the
+analyzer queue, the Backend control link and (optionally) the model worker. Code in `src/service/`
+(logic) and `src/store/` (Kysely + `migrations/000001_initial.sql`).
+
+```
+inspector serve --config inspector.yaml    # env: INSPECTOR_TOKEN (required); overrides INSPECTOR_DATABASE_URL, INSPECTOR_BACKEND_URL,
+                                           #      INSPECTOR_LISTEN_ADDRESS, INSPECTOR_PORT, INSPECTOR_PUBLIC_URL, INSPECTOR_DATA_DIR, INSPECTOR_KB_DIR
+inspector image-verdicts import FILE.jsonl --config inspector.yaml   # `by: "image"` verdict lines; idempotent
+bash packages/inspector/scripts/smoke-serve.sh                       # throwaway PG db + service + mock Backend + fake sensor
+```
+
+```yaml
+listen: { address: 127.0.0.1, port: 8480 }   # plain HTTP: terminate TLS in a reverse proxy in front (sensors use https://publicUrl)
+publicUrl: https://inspector.example.org      # what sensors reach; used in the install command
+databaseUrl: postgres://inspector@db/inspector # the inspector's OWN database, never nyabase's
+backend: { url: wss://backend.example.org/ws/inspector }   # bearer = INSPECTOR_TOKEN (env only)
+kbDir: /opt/inspector/kb                      # default: the seed shipped with the package
+dataDir: /var/lib/inspector                   # artifacts/ (executables, mode 0644 in a 0700 dir) and tmp/
+analyzer: { image: "nyabase-analyzer:latest", docker: docker, batchTimeoutSeconds: 2400, maxArtifactBytes: 536870912 }
+sensor: { intervalSeconds: 60, pendingIntervalSeconds: 10 }
+artifacts: { maxBytes: 21474836480 }          # LRU by last seen; executables waiting for analysis are never evicted
+model: { enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20 }
+```
+
+How it fits together:
+
+- **Sensors** enroll with a one-time `nyie.` token (an admin creates it through `POST /sensor-enrollments`; only
+  sha256 of the secret is stored) and report with `nyis.<id>.<secret>`. A report is stored idempotently on
+  (sensor, run, seq); only the latest snapshot per sensor is kept (raw snapshots hold command lines) and it is
+  deleted when the sensor is revoked.
+- **Processing** (`processing.ts`) runs the offline pipeline over that host's latest snapshot with the stored facts,
+  the effective verdicts (human > image > model, newest) and the latest Backend inventory. Findings are upserted
+  (seen times = observation time); the host's findings absent from the evaluation become inactive (deleted after
+  30 days). Single-flight per host.
+- **Artifacts**: executables with no facts and no human / image verdict are requested from the sensor (one outstanding
+  request per sensor, at most 16 items); an upload is accepted only for requested sha256 names whose content hashes to
+  the name. The analyzer (`docker run` with the flags of `tools/analyzer/README.md`, on a per-batch directory of hard
+  links, concurrency 1) turns them into facts, then the hosts running them are re-evaluated. Unanswered requests
+  expire after 10 minutes; three failed fetches mark a binary `unavailable`.
+- **Control link** (`control-link.ts`): the Backend sends the whole inventory (persisted; every host is re-evaluated)
+  and gateway requests, answered by the admin API (`admin-api.ts`), which re-checks the role (reads user_admin, writes
+  admin). It reconnects 1 s to 60 s, forever; sensors and processing keep working while the Backend is down.
+- **Verdicts**: `PUT /binaries/:sha/verdict` stores a `human` verdict (producer = caller, the impersonator goes to
+  `admin_log`); `DELETE` withdraws human verdicts (history is kept, `revoked_at`). The model only writes `model`
+  suggestions (weak evidence); its queue runs when `model.enabled`, at most `maxInvestigationsPerHour`.
+- After `image-verdicts import`, hosts pick the verdicts up with their next snapshot.
+
+Tests: `NYABASE_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres pnpm --filter @nyabase/inspector test`
+(`*.pg.test.ts` create a uniquely named database each and are skipped without the variable).

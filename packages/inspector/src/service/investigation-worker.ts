@@ -1,0 +1,124 @@
+import { zInspectionSnapshot } from '@nyabase/common';
+import { contextForCase } from '../eval/cases.js';
+import type { LoadedKb } from '../kb/load.js';
+import { groupCase } from '../llm/bundle.js';
+import type { ChatClient } from '../llm/client.js';
+import { investigate, verdictSuggestion } from '../llm/investigate.js';
+import type { UndecidedGroup } from '../pipeline/groups.js';
+import type { BinaryStore } from '../store/binaries.js';
+import type { Db } from '../store/db.js';
+import type { InvestigationStore } from '../store/misc.js';
+import type { VerdictStore } from '../store/verdicts.js';
+import { errorText, type Log } from './log.js';
+import { evaluateSnapshot, type HostProcessor, type ProcessingDeps } from './processing.js';
+
+/*
+ * The model investigation queue worker. It runs only when `model.enabled`. The model never writes a
+ * deciding verdict: its answer is stored as a `model` suggestion (weak evidence at most), and the
+ * limit is `maxPerHour`. The bundle is rebuilt from the host's latest snapshot, so no raw
+ * command lines are stored for it.
+ */
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export interface InvestigationWorkerDeps {
+  db: Db;
+  kb: LoadedKb;
+  investigations: InvestigationStore;
+  binaries: BinaryStore;
+  verdicts: VerdictStore;
+  inventory: ProcessingDeps['inventory'];
+  processor: HostProcessor;
+  client: ChatClient;
+  model: string;
+  maxPerHour: number;
+  artifactsDir: string;
+  log: Log;
+  now?: () => Date;
+}
+
+export class InvestigationWorker {
+  private running: Promise<void> | null = null;
+  private dirty = false;
+  private stopped = false;
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly deps: InvestigationWorkerDeps) {}
+
+  wake(): void {
+    if (this.stopped) return;
+    this.dirty = true;
+    this.running ??= this.loop().finally(() => {
+      this.running = null;
+    });
+  }
+
+  async idle(): Promise<void> {
+    while (this.running) await this.running;
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    await this.idle();
+  }
+
+  private now(): Date {
+    return (this.deps.now ?? (() => new Date()))();
+  }
+
+  private async loop(): Promise<void> {
+    const { investigations } = this.deps;
+    while (this.dirty && !this.stopped) {
+      this.dirty = false;
+      for (;;) {
+        if (this.stopped) return;
+        if (await investigations.finishedSince(new Date(this.now().getTime() - HOUR_MS)) >= this.deps.maxPerHour) {
+          this.deps.log('investigation rate limit reached; the queue resumes later');
+          this.timer = setTimeout(() => this.wake(), 5 * 60_000);
+          this.timer.unref();
+          break;
+        }
+        const next = await investigations.claim(this.deps.model);
+        if (!next) break;
+        await this.run(next.id, next.sha256);
+      }
+    }
+  }
+
+  private async findGroup(sha256: string): Promise<UndecidedGroup | null> {
+    const { deps } = this;
+    for (const serverId of await deps.binaries.hostsRunning(sha256)) {
+      const row = await deps.db.selectFrom('host_snapshots').select('snapshot').where('server_id', '=', serverId).executeTakeFirst();
+      if (!row) continue;
+      const { result } = await evaluateSnapshot(deps, zInspectionSnapshot.parse(row.snapshot), this.now());
+      const group = result.report.undecided.find((g) => g.key === sha256 && !g.interpreter);
+      if (group) return group;
+    }
+    return null;
+  }
+
+  private async run(id: number, sha256: string): Promise<void> {
+    const { deps } = this;
+    try {
+      const group = await this.findGroup(sha256);
+      if (!group) {
+        await deps.investigations.finish(id, 'failed', null, { error: 'the binary is not running undecided anywhere' }, this.now());
+        return;
+      }
+      const { bundle, context } = groupCase(group);
+      const asRecord = bundle as unknown as Record<string, unknown>;
+      const result = await investigate({
+        client: deps.client, model: deps.model, kb: deps.kb.kb, bundle: asRecord,
+        context: contextForCase({ bundle: asRecord, context }, deps.kb.kb, deps.artifactsDir),
+      });
+      const suggestion = result.verdict ? verdictSuggestion(group, result.verdict, deps.model, deps.kb.kb, this.now().toISOString()) : null;
+      if (suggestion) await deps.verdicts.add(suggestion);
+      await deps.investigations.finish(id, result.verdict ? 'done' : 'failed', result.verdict, result.trace, this.now());
+      if (suggestion) await deps.processor.scheduleForBinaries([sha256]);
+    } catch (error) {
+      deps.log(`investigation ${id} failed: ${errorText(error)}`);
+      await deps.investigations.finish(id, 'failed', null, { error: errorText(error) }, this.now());
+    }
+  }
+}

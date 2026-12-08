@@ -3,7 +3,9 @@ import { analyzeCommand } from './commands/analyze.js';
 import { evalCommand } from './commands/eval.js';
 import { evalCasesCommand } from './commands/eval-cases.js';
 import { investigateCommand } from './commands/investigate.js';
+import { imageVerdictsCommand } from './commands/image-verdicts.js';
 import { kbCheckCommand } from './commands/kb-check.js';
+import { serveCommand } from './commands/serve.js';
 
 /*
  * Command table: one entry per command; each is a `Command` (cli-args.ts) exported from
@@ -15,6 +17,8 @@ export const COMMANDS: Record<string, Command> = {
   investigate: investigateCommand,
   eval: evalCommand,
   'eval-cases': evalCasesCommand,
+  serve: serveCommand,
+  'image-verdicts': imageVerdictsCommand,
 };
 
 function help(io: Io): void {
