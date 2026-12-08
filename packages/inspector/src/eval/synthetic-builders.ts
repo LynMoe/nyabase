@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { Evidence } from '../model/evidence.js';
 import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
-import { buildProcessBundle } from '../llm/bundle.js';
-import type { EvalCaseFile } from './cases.js';
+import { groupCase } from '../llm/bundle.js';
+import { buildGroups, type ReportEvidence } from '../pipeline/groups.js';
+import type { EvalCase } from '../llm/contract.js';
 
 /** Deterministic PRNG (mulberry32) so generated case files are reproducible. */
 export class Rng {
@@ -32,7 +32,7 @@ export interface Draft {
   process: ProcessFacts;
   binary?: BinaryFacts;
   netns?: NetnsFacts[];
-  evidence?: Evidence[];
+  evidence?: ReportEvidence[];
 }
 
 export function makeProcess(r: Rng, over: Partial<ProcessFacts> & { comm: string; argv: string[] }): ProcessFacts {
@@ -87,21 +87,23 @@ export function remotes(addresses: string[], port: number, state = 'ESTABLISHED'
   return addresses.map((address) => ({ protocol: 'tcp', address, port, state }));
 }
 
-export function toCase(draft: Draft): EvalCaseFile {
+/** One process as a one-process undecided group: the bundle is the one `investigate` builds. */
+export function toCase(draft: Draft): EvalCase {
   // the process runs the binary whose facts we attach
   if (draft.binary) draft.process = { ...draft.process, exeSha256: draft.binary.sha256 };
-  const bundle = buildProcessBundle({
-    process: draft.process, binary: draft.binary ?? null, netns: draft.netns ?? [], evidence: draft.evidence ?? [],
+  const [group] = buildGroups({
+    processes: [draft.process],
+    weakEvidenceOf: () => draft.evidence ?? [],
+    binaries: new Map(draft.binary ? [[draft.binary.sha256, draft.binary]] : []),
+    netns: draft.netns ?? [],
+    isAllowed: () => false,
   });
+  const { bundle, context } = groupCase(group!);
   return {
     id: draft.id,
     origin: draft.origin,
     label: { category: draft.label.category, family: draft.label.family, by: 'provisional' },
     bundle: bundle as unknown as Record<string, unknown>,
-    context: {
-      processes: [draft.process],
-      netns: draft.netns ?? [],
-      binaries: draft.binary ? [draft.binary] : [],
-    },
+    context,
   };
 }

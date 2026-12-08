@@ -1,10 +1,12 @@
+import type { CaseContext } from './contract.js';
 import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
-import type { Evidence } from '../model/evidence.js';
-import { processKey, SubjectKind, type SubjectRef } from '../model/subjects.js';
+import { SubjectKind, type SubjectRef } from '../model/subjects.js';
+import type { UndecidedGroup } from '../pipeline/groups.js';
 
 /*
- * Evidence bundle for one subject. `trusted` holds what the inspector itself
- * derived (ids, numbers, booleans, grades); `untrusted` holds every string a
+ * Evidence bundle for one undecided binary group (pipeline/groups.ts): the binary's
+ * facts plus up to three representative processes. `trusted` holds what the inspector
+ * itself derived (ids, numbers, booleans, grades); `untrusted` holds every string a
  * workload user can influence, each truncated. The whole bundle is capped so a
  * hostile process cannot flood the prompt.
  */
@@ -18,14 +20,6 @@ export interface EvidenceBundle {
   untrusted: Record<string, unknown>;
 }
 
-export interface BundleInput {
-  process: ProcessFacts;
-  evidence?: Evidence[];
-  binary?: BinaryFacts | null;
-  /** Namespaces of the process's workload (all of them, the bundle summarises). */
-  netns?: NetnsFacts[];
-}
-
 /** Strips control characters and truncates; the model sees `…` where text was cut. */
 export function clip(text: string, max = MAX_UNTRUSTED_STRING): string {
   const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '?');
@@ -36,55 +30,64 @@ function clipAll(list: readonly string[], count: number): string[] {
   return list.slice(0, count).map((s) => clip(s));
 }
 
-export function buildProcessBundle(input: BundleInput): EvidenceBundle {
-  const { process: p, binary = null } = input;
-  const netns = input.netns ?? [];
-  const extraInterfaces = [...new Set(netns.flatMap((n) => n.extraInterfaces))];
-  const trusted: Record<string, unknown> = {
-    workload: p.workload,
-    pid: p.pid,
-    cpuSeconds: p.cpuSeconds,
-    rssBytes: p.rssBytes,
-    exeSha256: p.exeSha256,
-    exeDeleted: p.exeDeleted,
-    exeMemfd: p.exeMemfd,
-    ancestryDepth: p.ancestry.length,
-    listeningCount: p.listening.length,
-    remoteCount: p.remotes.length,
-    extraInterfaceCount: extraInterfaces.length,
-    netnsInboundPeers: netns.reduce((max, n) => Math.max(max, n.inboundPeers), 0),
-    netnsEstablished: netns.reduce((sum, n) => sum + n.establishedCount, 0),
-    evidence: (input.evidence ?? []).map((e) => ({
-      category: e.category,
-      family: e.family,
-      grade: e.grade,
-      source: e.source,
-      producer: e.producer,
-      detail: clip(e.detail, 200),
-    })),
+function binarySummary(binary: BinaryFacts): Record<string, unknown> {
+  return {
+    format: binary.format,
+    size: binary.size,
+    static: binary.elf?.static ?? null,
+    stripped: binary.elf?.stripped ?? null,
+    upx: binary.packer.upx,
+    entropy: Number(binary.packer.entropy.toFixed(2)),
+    maxSectionEntropy: Number(binary.packer.maxSectionEntropy.toFixed(2)),
+    yara: binary.yara.slice(0, 20),
+    hasGoBuildInfo: binary.goBuildInfo !== null,
   };
-  if (binary) {
-    trusted.binary = {
-      format: binary.format,
-      size: binary.size,
-      static: binary.elf?.static ?? null,
-      stripped: binary.elf?.stripped ?? null,
-      upx: binary.packer.upx,
-      entropy: Number(binary.packer.entropy.toFixed(2)),
-      maxSectionEntropy: Number(binary.packer.maxSectionEntropy.toFixed(2)),
-      yara: binary.yara.slice(0, 20),
-      hasGoBuildInfo: binary.goBuildInfo !== null,
-    };
-  }
-  const untrusted: Record<string, unknown> = {
+}
+
+function representative(p: ProcessFacts): Record<string, unknown> {
+  return {
     comm: clip(p.comm),
     argv: clipAll(p.argv, 40),
     exePath: p.exePath === null ? null : clip(p.exePath),
     scriptPath: p.scriptPath === null ? null : clip(p.scriptPath),
-    libraries: clipAll(p.libraries, 40),
     ancestry: clipAll(p.ancestry, 12),
     listening: p.listening.slice(0, 20).map((l) => `${l.protocol} ${clip(l.address, 64)}:${l.port}`),
     remotes: p.remotes.slice(0, 30).map((r) => `${r.protocol} ${clip(r.address, 64)}:${r.port} ${clip(r.state, 16)}`),
+  };
+}
+
+export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
+  const { binary, representatives: reps } = group;
+  const extraInterfaces = [...new Set(group.netns.flatMap((n) => n.extraInterfaces))];
+  const trusted: Record<string, unknown> = {
+    groupKey: group.key,
+    sha256: group.sha256,
+    noExeHash: group.noHash,
+    interpreter: group.interpreter,
+    processCount: group.processCount,
+    workloadCount: group.workloadCount,
+    representatives: reps.map((p) => ({
+      workload: p.workload,
+      pid: p.pid,
+      cpuSeconds: p.cpuSeconds,
+      rssBytes: p.rssBytes,
+      exeDeleted: p.exeDeleted,
+      exeMemfd: p.exeMemfd,
+      ancestryDepth: p.ancestry.length,
+      listeningCount: p.listening.length,
+      remoteCount: p.remotes.length,
+    })),
+    extraInterfaceCount: extraInterfaces.length,
+    netnsInboundPeers: group.netns.reduce((max, n) => Math.max(max, n.inboundPeers), 0),
+    netnsEstablished: group.netns.reduce((sum, n) => sum + n.establishedCount, 0),
+    evidence: group.weakEvidence.map((e) => ({ category: e.category, grade: e.grade, source: e.source, producer: e.producer, detail: clip(e.detail, 200) })),
+  };
+  if (binary) trusted.binary = binarySummary(binary);
+  const untrusted: Record<string, unknown> = {
+    exePaths: clipAll(group.exePaths, 6),
+    scriptPath: group.scriptPath === null ? null : clip(group.scriptPath),
+    representatives: reps.map(representative),
+    libraries: clipAll([...new Set(reps.flatMap((p) => p.libraries))], 40),
     extraInterfaces: clipAll(extraInterfaces, 10),
   };
   if (binary) {
@@ -97,29 +100,63 @@ export function buildProcessBundle(input: BundleInput): EvidenceBundle {
     untrusted.rustCrates = clipAll(binary.rustCrates, 20);
     untrusted.notableStrings = clipAll(binary.notableStrings, 40);
   }
-  const subject: SubjectRef = { kind: SubjectKind.Process, key: processKey(p.workload, p.pid, p.startTicks) };
+  const subject: SubjectRef = { kind: SubjectKind.Binary, key: group.key };
   return capBundle({ subject, trusted, untrusted });
 }
 
+/**
+ * The bundle and the facts the tools read for one group: exactly what `investigate` runs on,
+ * and what `eval-cases --from-report` stores, so eval measures the real thing.
+ */
+export function groupCase(group: UndecidedGroup): { bundle: EvidenceBundle; context: CaseContext } {
+  const netns: NetnsFacts[] = group.netns;
+  return {
+    bundle: buildGroupBundle(group),
+    context: {
+      ...(group.representatives[0] ? { workload: group.representatives[0].workload } : {}),
+      processes: group.representatives,
+      netns,
+      binaries: group.binary ? [group.binary] : [],
+    },
+  };
+}
+
 /** Lists in shrink order: the least informative first. */
-const SHRINK_ORDER = ['notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'remotes', 'ancestry', 'listening', 'argv'];
+const SHRINK_ORDER = ['notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'extraInterfaces', 'exePaths'];
+const REPRESENTATIVE_LISTS = ['ancestry', 'remotes', 'listening', 'argv'];
+
+function halve(list: unknown[]): unknown[] {
+  return list.slice(0, Math.max(1, Math.floor(list.length / 2)));
+}
 
 export function capBundle(bundle: EvidenceBundle, maxBytes = MAX_BUNDLE_BYTES): EvidenceBundle {
   const size = () => Buffer.byteLength(JSON.stringify(bundle));
   const lists = bundle.untrusted;
+  const reps = (): Array<Record<string, unknown>> => (Array.isArray(lists.representatives) ? (lists.representatives as Array<Record<string, unknown>>) : []);
   for (let round = 0; round < 12 && size() > maxBytes; round++) {
     for (const key of SHRINK_ORDER) {
       const list = lists[key];
-      if (Array.isArray(list) && list.length > 1) lists[key] = list.slice(0, Math.max(1, Math.floor(list.length / 2)));
+      if (Array.isArray(list) && list.length > 1) lists[key] = halve(list);
+      if (size() <= maxBytes) return bundle;
+    }
+    for (const key of REPRESENTATIVE_LISTS) {
+      for (const rep of reps()) {
+        const list = rep[key];
+        if (Array.isArray(list) && list.length > 1) rep[key] = halve(list);
+      }
       if (size() <= maxBytes) return bundle;
     }
   }
   if (size() > maxBytes) {
     // last resort: cut every remaining untrusted string hard
-    for (const [key, value] of Object.entries(lists)) {
-      if (typeof value === 'string') lists[key] = clip(value, 80);
-      else if (Array.isArray(value)) lists[key] = value.slice(0, 3).map((v) => (typeof v === 'string' ? clip(v, 80) : v));
-    }
+    const cut = (target: Record<string, unknown>): void => {
+      for (const [key, value] of Object.entries(target)) {
+        if (typeof value === 'string') target[key] = clip(value, 80);
+        else if (Array.isArray(value)) target[key] = value.slice(0, 3).map((v) => (typeof v === 'string' ? clip(v, 80) : v));
+      }
+    };
+    for (const rep of reps()) cut(rep);
+    cut(lists);
   }
   return bundle;
 }

@@ -48,6 +48,14 @@ export function stringOption(args: ParsedArgs, name: string): string | undefined
   return typeof value === 'string' ? value : undefined;
 }
 
+export function intOption(args: ParsedArgs, name: string, fallback: number): number {
+  const raw = stringOption(args, name);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) throw new UsageError(`--${name} must be a non-negative integer`);
+  return n;
+}
+
 export function requiredOption(args: ParsedArgs, name: string): string {
   const value = stringOption(args, name);
   if (value === undefined) throw new UsageError(`missing --${name}`);

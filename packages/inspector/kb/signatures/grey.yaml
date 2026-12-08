@@ -191,7 +191,7 @@
   version: 1
   kind: process
   family: baidupcs
-  grade: strong
+  grade: weak
   description: 进程名、可执行文件名或 argv[0] 是 baidupcs-go / baidupcs（百度网盘 BaiduPCS-Go 的程序名）。
   match: procNames(process).exists(n, n in ['baidupcs-go', 'baidupcs'])
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 百度网盘 BaiduPCS-Go 的程序名一致
@@ -219,7 +219,7 @@
   version: 1
   kind: binary
   family: baidupcs
-  grade: definite
+  grade: weak
   description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/qjfoidnh/BaiduPCS-Go，即该程序就是 百度网盘 BaiduPCS-Go。
   match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/qjfoidnh/BaiduPCS-Go' || binary.goBuildInfo.path.startsWith('github.com/qjfoidnh/BaiduPCS-Go/') || binary.goBuildInfo.mainModule == 'github.com/qjfoidnh/BaiduPCS-Go' || binary.goBuildInfo.mainModule.startsWith('github.com/qjfoidnh/BaiduPCS-Go/'))
   detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）

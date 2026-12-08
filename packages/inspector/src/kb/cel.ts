@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Environment } from '@marcbachmann/cel-js';
+import { optionTokens, sshOptions } from './argv-helpers.js';
 import type { KbSignature } from './format.js';
 
 /*
@@ -11,6 +12,8 @@ import type { KbSignature } from './format.js';
  * Extra functions available to expressions:
  *   basename(string): string   last path component
  *   procNames(process): list   lower-cased comm, executable basename, argv[0] basename
+ *   sshOpts(process): list     ssh options before the destination ("N", "R=8080:h:80", "o=remoteforward=...")
+ *   optTokens(process): list   short-option letters and long options of the command line
  */
 
 type CelProgram = (context: Record<string, unknown>) => unknown;
@@ -35,6 +38,8 @@ function createEnvironment(): Environment {
   const env = new Environment({ unlistedVariablesAreDyn: true });
   env.registerFunction('basename(string): string', basename);
   env.registerFunction('procNames(dyn): list', procNames);
+  env.registerFunction('sshOpts(dyn): list', sshOptions);
+  env.registerFunction('optTokens(dyn): list', optionTokens);
   return env;
 }
 

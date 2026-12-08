@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
 import type { KnowledgeBase } from '../kb/format.js';
-import { EvidenceGrade, EvidenceSource, type Evidence } from '../model/evidence.js';
-import type { SubjectRef } from '../model/subjects.js';
+import { BENIGN_CATEGORY, modelVerdict, type BinaryVerdict } from '../kb/verdicts.js';
+import type { UndecidedGroup } from '../pipeline/groups.js';
 import type { ChatClient, ChatMessage, ChatResult } from './client.js';
 import { ChatError, extractLastJsonObject } from './client.js';
 import {
@@ -11,7 +10,7 @@ import {
   type InvestigationVerdict,
 } from './contract.js';
 import {
-  buildSystemPrompt, buildUserMessage, FINAL_ANSWER_REQUEST, PROMPT_VERSION, repairMessage, verdictJsonSchema,
+  buildSystemPrompt, buildUserMessage, FINAL_ANSWER_REQUEST, repairMessage, verdictJsonSchema,
 } from './prompt.js';
 import { executeTool, TOOL_DEFINITIONS, type InvestigationContext } from './tools.js';
 
@@ -55,7 +54,7 @@ export interface InvestigateOptions {
   client: ChatClient;
   model: string;
   kb: KnowledgeBase;
-  /** Output of `buildProcessBundle`, or a stored case bundle. */
+  /** Output of `buildGroupBundle`, or a stored case bundle. */
   bundle: Record<string, unknown>;
   context: InvestigationContext;
   maxToolCalls?: number;
@@ -160,31 +159,34 @@ export async function investigate(options: InvestigateOptions): Promise<Investig
   return { verdict, trace };
 }
 
+
 /**
- * A model verdict as evidence: weak at most, source `model`, producer = model
- * name. "benign" / "unknown" / categories the KB does not know produce none.
+ * The model's answer as a verdict-store line (kb/verdicts.ts). `by` is always `model` (the
+ * type has no way to say otherwise) and explainsProcess is false: a suggestion decides nothing.
+ * Null when there is nothing to store: no hash (path groups), interpreter groups (a verdict is
+ * per binary, and python3 says nothing about one script), or a category the KB lacks
+ * ("unknown" included). A family the KB does not have for that category is dropped (the note
+ * keeps the claim).
  */
-export function verdictToEvidence(
+export function verdictSuggestion(
+  group: Pick<UndecidedGroup, 'sha256' | 'interpreter'>,
   verdict: InvestigationVerdict,
-  subject: SubjectRef,
   model: string,
   kb: KnowledgeBase,
-  observedAt: string = new Date().toISOString(),
-): Evidence | null {
-  if (verdict.category === 'benign' || verdict.category === 'unknown') return null;
-  if (!kb.categories.some((c) => c.id === verdict.category)) return null;
-  const claim = `${verdict.category}/${verdict.family ?? ''}`;
-  const id = createHash('sha256').update(`${subject.kind}:${subject.key}\n${model}\n${PROMPT_VERSION}\n${claim}`).digest('hex').slice(0, 32);
-  return {
-    id,
-    subject,
+  at: string = new Date().toISOString(),
+): BinaryVerdict | null {
+  if (group.sha256 === null || group.interpreter) return null;
+  if (verdict.category !== BENIGN_CATEGORY && !kb.categories.some((c) => c.id === verdict.category)) return null;
+  const family = kb.families.find((f) => f.id === verdict.family && f.category === verdict.category)?.id ?? null;
+  const claimed = verdict.family !== null && family === null ? ` [family claimed: ${verdict.family}]` : '';
+  const rationale = verdict.rationale.split(/\s+/).join(' ').slice(0, 300);
+  return modelVerdict({
+    sha256: group.sha256,
     category: verdict.category,
-    family: verdict.family,
-    grade: EvidenceGrade.Weak,
-    source: EvidenceSource.Model,
+    family,
     producer: model,
-    producerVersion: PROMPT_VERSION,
-    detail: verdict.rationale.slice(0, 300),
-    observedAt,
-  };
+    explainsProcess: false,
+    note: `${rationale} (confidence ${verdict.confidence})${claimed}`,
+    at,
+  });
 }

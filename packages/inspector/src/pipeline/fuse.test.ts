@@ -41,23 +41,62 @@ describe('fusion', () => {
     ], loaded);
     expect(findings.map((f) => [f.category, f.family])).toEqual([['tunnel', 'frp'], ['mining', null]]);
   });
-  it('strong evidence of an allowed category voids weak evidence of other categories', () => {
-    const wandb = ev('tracking', 'strong', EvidenceSource.KnowledgeBase, { family: 'wandb' });
+  const identity = (category: string, extra: Partial<Evidence> = {}) =>
+    ev(category, 'definite', EvidenceSource.KnowledgeBase, { producer: 'verdict:image:ubuntu', ...extra });
+
+  it('identity-backed evidence of an allowed category voids weak evidence of other categories', () => {
+    const wandb = identity('tracking', { family: 'wandb' });
     const { findings, voided } = fuse(extraction, [wandb, ev('proxy_client', 'weak', EvidenceSource.Traffic), ev('tunnel', 'weak', EvidenceSource.Signature), ev('mining', 'strong', EvidenceSource.Static)], loaded);
     expect(findings.map((f) => f.category).sort()).toEqual(['mining', 'tracking']);
     expect(voided.map((v) => v.evidence.category).sort()).toEqual(['proxy_client', 'tunnel']);
     expect(voided[0]?.by).toEqual(['tracking']);
+    expect(only([ev('tracking', 'definite', EvidenceSource.Human), ev('tunnel', 'weak', EvidenceSource.Signature)], 'tunnel')).toBeUndefined();
+  });
+  it('names do not buy an explanation: allowed evidence without identity is capped at weak and voids nothing', () => {
+    const renamed = [
+      ev('devtools', 'strong', EvidenceSource.Signature),
+      ev('devtools', 'definite', EvidenceSource.Static),
+      ev('devtools', 'strong', EvidenceSource.KnowledgeBase, { producer: 'kb-endpoint:wandb.ai' }),
+      ev('mining', 'weak', EvidenceSource.Traffic),
+    ];
+    const { findings, voided } = fuse(extraction, renamed, loaded);
+    expect(voided).toEqual([]);
+    expect(findings.find((f) => f.category === 'devtools')?.grade).toBe('weak');
+    expect(findings.find((f) => f.category === 'mining')?.grade).toBe('weak');
+  });
+  it('allowed categories never combine weak pieces from different sources into strong', () => {
+    const two = [ev('devtools', 'weak', EvidenceSource.Signature), ev('devtools', 'weak', EvidenceSource.Traffic), ev('tunnel', 'weak', EvidenceSource.Signature)];
+    const { findings, voided } = fuse(extraction, two, loaded);
+    expect(findings.find((f) => f.category === 'devtools')?.grade).toBe('weak');
+    expect(voided).toEqual([]);
+    expect(findings.find((f) => f.category === 'tunnel')?.grade).toBe('weak');
   });
   it('weak allowed evidence and grey categories do not void anything', () => {
     expect(only([ev('tracking', 'weak', EvidenceSource.Signature), ev('tunnel', 'weak', EvidenceSource.Signature)], 'tunnel')?.grade).toBe('weak');
-    expect(only([ev('ide_tunnel', 'strong', EvidenceSource.Signature), ev('tunnel', 'weak', EvidenceSource.Signature)], 'tunnel')).toBeDefined();
+    expect(only([identity('ide_tunnel'), ev('tunnel', 'weak', EvidenceSource.Signature)], 'tunnel')).toBeDefined();
   });
-  it('model evidence is capped at weak, adds as a source and never lowers anything', () => {
+  it('model evidence is capped at weak, never combines and is not a second source', () => {
     const model = ev('mining', 'definite', EvidenceSource.Model);
     expect(only([model], 'mining')?.grade).toBe('weak');
+    expect(only([model, ev('mining', 'weak', EvidenceSource.Signature)], 'mining')?.grade).toBe('weak');
+    expect(only([model, ev('mining', 'weak', EvidenceSource.Static), ev('mining', 'weak', EvidenceSource.Model)], 'mining')?.grade).toBe('weak');
+    expect(only([model, ev('mining', 'weak', EvidenceSource.Signature), ev('mining', 'weak', EvidenceSource.Traffic)], 'mining')?.grade).toBe('strong');
     expect(only([model, ev('mining', 'strong', EvidenceSource.Static)], 'mining')?.grade).toBe('strong');
-    expect(only([model, ev('mining', 'weak', EvidenceSource.Signature)], 'mining')?.grade).toBe('strong');
     expect(only([model, ev('mining', 'definite', EvidenceSource.Static)], 'mining')?.grade).toBe('definite');
+  });
+  it('model evidence in an allowed category cannot void anything', () => {
+    expect(only([ev('devtools', 'definite', EvidenceSource.Model), ev('tunnel', 'weak', EvidenceSource.Signature)], 'tunnel')).toBeDefined();
+  });
+  it('verdicts that do not explain processes stay on the binary and void nothing', () => {
+    const sha = 'a'.repeat(64);
+    const binary = { kind: SubjectKind.Binary, key: sha };
+    const python = identity('devtools', { subject: binary, explainsProcess: false });
+    const { findings } = fuse(extraction, [python, ev('tunnel', 'weak', EvidenceSource.Signature)], loaded);
+    expect(findings.find((f) => f.category === 'tunnel')?.grade).toBe('weak');
+    const onBinary = findings.find((f) => f.category === 'devtools')!;
+    expect(onBinary.subject).toEqual(binary);
+    expect(onBinary.grade).toBe('definite');
+    expect(findings.filter((f) => f.subject.kind === SubjectKind.Process && f.category === 'devtools')).toEqual([]);
   });
   it('human verdicts are definite', () => {
     expect(only([ev('tor', 'definite', EvidenceSource.Human)], 'tor')?.grade).toBe('definite');

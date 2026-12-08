@@ -2,7 +2,7 @@
   version: 1
   kind: process
   family: vscode-server
-  grade: strong
+  grade: weak
   description: 可执行文件或命令行在 ~/.vscode-server/ 下（VS Code Remote-SSH 服务端）。
   match: (process.exePath != null && process.exePath.contains('/.vscode-server')) || process.argv.exists(a, a.contains('/.vscode-server'))
   detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行在 ~/.vscode-server/ 下（VS Code Remote-SSH 服务端）。
@@ -25,7 +25,7 @@
   version: 1
   kind: process
   family: vscode-server
-  grade: strong
+  grade: weak
   description: 进程名形如 code-<哈希> 或 code-insiders-<哈希>，是 VS Code 服务端的可执行文件名。
   match: procNames(process).exists(n, n.matches('^code(-insiders)?-[0-9a-f]{7,40}$'))
   detail: 进程 {process.comm}（pid {process.pid}）：进程名形如 code-<哈希> 或 code-insiders-<哈希>，是 VS Code 服务端的可执行文件名。
@@ -48,7 +48,7 @@
   version: 1
   kind: process
   family: cursor-server
-  grade: strong
+  grade: weak
   description: 可执行文件或命令行在 ~/.cursor-server/ 下。
   match: (process.exePath != null && process.exePath.contains('/.cursor-server')) || process.argv.exists(a, a.contains('/.cursor-server'))
   detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行在 ~/.cursor-server/ 下。
@@ -71,7 +71,7 @@
   version: 1
   kind: process
   family: code-server
-  grade: strong
+  grade: weak
   description: 进程名 code-server，或 argv/路径在 code-server 安装目录。
   match: procNames(process).exists(n, n == 'code-server') || process.argv.exists(a, a.contains('/lib/code-server') || a.contains('/code-server/'))
   detail: 进程 {process.comm}（pid {process.pid}）：进程名 code-server，或 argv/路径在 code-server 安装目录。
@@ -101,7 +101,7 @@
   version: 1
   kind: process
   family: jupyter
-  grade: strong
+  grade: weak
   description: jupyter-lab / jupyter-notebook / jupyter-server 或 ipykernel_launcher 内核进程。
   match: procNames(process).exists(n, n in ['jupyter', 'jupyter-lab', 'jupyter-notebook', 'jupyter-server', 'jupyterhub']) || process.argv.exists(a, a.matches('(^|/)jupyter[-_](lab|notebook|server|core|hub)') || a.contains('ipykernel_launcher'))
   detail: 进程 {process.comm}（pid {process.pid}）：jupyter-lab / jupyter-notebook / jupyter-server 或 ipykernel_launcher 内核进程。
@@ -134,7 +134,7 @@
   version: 1
   kind: process
   family: ssh-tools
-  grade: strong
+  grade: weak
   description: 'sshd 进程（含会话子进程 "sshd: user@pts/0"）。'
   match: procNames(process).exists(n, n == 'sshd' || n == 'sshd:') || process.argv.exists(a, a.startsWith('sshd:'))
   detail: '进程 {process.comm}（pid {process.pid}）：sshd 进程（含会话子进程 "sshd: user@pts/0"）。'
@@ -162,7 +162,7 @@
   version: 1
   kind: process
   family: ssh-tools
-  grade: strong
+  grade: weak
   description: tmux 或 screen 终端复用器。
   match: procNames(process).exists(n, n == 'tmux' || n.startsWith('tmux:') || n == 'screen')
   detail: 进程 {process.comm}（pid {process.pid}）：tmux 或 screen 终端复用器。
@@ -187,7 +187,7 @@
   version: 1
   kind: process
   family: ssh-tools
-  grade: strong
+  grade: weak
   description: "`watch nvidia-smi` 之类的 GPU 监视命令。"
   match: procNames(process).exists(n, n in ['watch', 'nvidia-smi', 'nvitop', 'gpustat', 'nvtop']) && !process.argv.exists(a, a.contains('curl') || a.contains('wget'))
   detail: 进程 {process.comm}（pid {process.pid}）：`watch nvidia-smi` 之类的 GPU 监视命令。
@@ -217,7 +217,7 @@
   version: 1
   kind: process
   family: ai-coding-agents
-  grade: strong
+  grade: weak
   description: 进程名是已知 AI 编程助手的组件（codex、codex-code-mode、copilot-runtime、doubao、zcode-cli、ckg_server、agent-harness…）。
   match: procNames(process).exists(n, n in ['codex', 'codex-code-mode', 'copilot-runtime', 'doubao', 'doubao_mcp_help', 'zcode-cli', 'ckg_server', 'agent-harness', 'file_utils_host'])
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 AI 编程助手 的程序名一致
@@ -245,7 +245,7 @@
   version: 1
   kind: process
   family: ai-coding-agents
-  grade: strong
+  grade: weak
   description: 可执行文件或命令行位于 AI 助手的安装目录：~/.codex/、@openai/codex、~/.marscode/、~/.trae/、~/.claude/、@anthropic-ai/claude-code、copilot 语言服务。
   match: (process.exePath != null && ['/.codex/', '@openai/codex', '/.marscode/', '/.trae', '/.claude/', '@anthropic-ai/claude-code', '/copilot-'].exists(s, process.exePath.contains(s))) || process.argv.exists(a, ['/.codex/', '@openai/codex', '/.marscode/', '/.trae', '@anthropic-ai/claude-code'].exists(s, a.contains(s)))
   detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行位于 AI 助手的安装目录：~/.codex/、@openai/codex、~/.marscode/、~/.trae/、~/.claude/、@anthropic-ai/claude-code、copilot 语言服务。
@@ -278,7 +278,7 @@
   version: 1
   kind: binary
   family: ai-coding-agents
-  grade: definite
+  grade: weak
   description: Go 构建信息（buildinfo）里的主包或主模块是 ide/ckg/codekg/cmd/server / ide/ckg/codekg，即该程序就是 AI 编程助手。
   match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'ide/ckg/codekg/cmd/server' || binary.goBuildInfo.path.startsWith('ide/ckg/codekg/cmd/server/') || binary.goBuildInfo.path == 'ide/ckg/codekg' || binary.goBuildInfo.path.startsWith('ide/ckg/codekg/') || binary.goBuildInfo.mainModule == 'ide/ckg/codekg/cmd/server' || binary.goBuildInfo.mainModule.startsWith('ide/ckg/codekg/cmd/server/') || binary.goBuildInfo.mainModule == 'ide/ckg/codekg' || binary.goBuildInfo.mainModule.startsWith('ide/ckg/codekg/'))
   detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
@@ -313,7 +313,7 @@
   version: 1
   kind: process
   family: base-system
-  grade: strong
+  grade: weak
   description: 容器内的基础系统服务（systemd、cron、rsyslogd、dbus、agetty）与嵌套 Docker（dockerd、containerd）。
   match: procNames(process).exists(n, n in ['systemd', 'systemd-journald', 'systemd-logind', 'systemd-resolved', 'systemd-networkd', 'systemd-udevd', 'cron', 'crond', 'rsyslogd', 'dbus-daemon', 'agetty', 'init', 'containerd', 'containerd-shim-runc-v2', 'dockerd', 'docker-proxy', 'nvidia-persistenced', 'unattended-upgr', 'networkd-dispatcher', 'polkitd'])
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 容器基础系统服务 的程序名一致
@@ -341,7 +341,7 @@
   version: 1
   kind: process
   family: ml-runtime
-  grade: strong
+  grade: weak
   description: PyTorch 工作线程名（pt_main_thread…）、Python 的 MainThread 或 pytest。
   match: procNames(process).exists(n, n in ['pt_main_thread', 'pt_data_worker', 'pt_autograd_0', 'mainthread', 'pytest', 'py.test'])
   detail: 进程 {process.comm}（pid {process.pid}）的名称与 训练与测试运行时线程 的程序名一致

@@ -13,3 +13,6 @@ export * from './pipeline/evaluate.js';
 export * from './pipeline/fuse.js';
 export * from './pipeline/report.js';
 export * from './pipeline/run.js';
+export * from './pipeline/groups.js';
+export * from './pipeline/verdict-evidence.js';
+export * from './kb/verdicts.js';

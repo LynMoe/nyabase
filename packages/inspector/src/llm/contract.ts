@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 
 /*
  * Model investigation contract (design doc, "模型调查"). The model sees one
@@ -51,7 +52,23 @@ export const zInvestigationVerdict = z.object({
 });
 export type InvestigationVerdict = z.infer<typeof zInvestigationVerdict>;
 
-/** An evaluation case: one bundle and its label. */
+/**
+ * The facts the investigation tools read for one case. Without a context the tools
+ * answer "not found" and the model must rely on the bundle.
+ */
+export const zCaseContext = z.object({
+  /** Workload the tools are scoped to; absent = taken from the bundle subject. */
+  workload: z.string().optional(),
+  processes: z.array(z.custom<ProcessFacts>()).default([]),
+  netns: z.array(z.custom<NetnsFacts>()).default([]),
+  binaries: z.array(z.custom<BinaryFacts>()).default([]),
+});
+export type CaseContext = z.infer<typeof zCaseContext>;
+
+/**
+ * An evaluation case: one bundle (group-shaped, as `investigate` builds it, or
+ * process-shaped; the runner only passes it on) and its label.
+ */
 export const zEvalCase = z.object({
   id: z.string(),
   /** Where it came from: "a800-1 pilot", "corpus: frp 0.61 renamed", … */
@@ -63,5 +80,6 @@ export const zEvalCase = z.object({
     by: z.enum(['human', 'provisional']),
   }),
   bundle: z.record(z.string(), z.unknown()),
+  context: zCaseContext.optional(),
 });
 export type EvalCase = z.infer<typeof zEvalCase>;

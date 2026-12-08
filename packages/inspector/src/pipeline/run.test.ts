@@ -6,6 +6,7 @@ import { loadFactsDir } from '../analyzers/binary-facts.js';
 import { NyabaseAttribution, loadInventory } from '../attribution/nyabase.js';
 import { defaultKbDir } from '../kb/default-dir.js';
 import { loadKb } from '../kb/load.js';
+import type { BinaryVerdict } from '../kb/verdicts.js';
 import { processKey } from '../model/subjects.js';
 import { extract, IGNORED_INTERFACES } from './extract.js';
 import { renderMarkdown } from './report.js';
@@ -64,9 +65,9 @@ describe('analyze end to end', () => {
     const netns = fused.findings.find((f) => f.subject.kind === 'netns' && f.workload === A);
     expect(netns).toMatchObject({ category: 'mesh_vpn', family: 'tailscale', grade: 'definite' });
   });
-  it('explains legitimate processes with allowed categories', () => {
-    expect(find(A, 'sshd', 'devtools')).toMatchObject({ grade: 'strong', allowed: true });
-    expect(find(A, 'systemd', 'devtools')?.grade).toBe('strong');
+  it('names alone explain nothing: sshd and systemd are only weak devtools evidence', () => {
+    expect(find(A, 'sshd', 'devtools')).toMatchObject({ grade: 'weak', allowed: true });
+    expect(find(A, 'systemd', 'devtools')?.grade).toBe('weak');
   });
   it('flags a miner and a tunnel, using binary facts', () => {
     expect(find(B, 'xmrig', 'mining')?.grade).toBe('strong');
@@ -74,13 +75,18 @@ describe('analyze end to end', () => {
     expect(frpc?.grade).toBe('definite');
     expect(frpc?.evidence.some((e) => e.producer === 'frp-go-main')).toBe(true);
   });
-  it('does not read the site fake-ip range (198.18/15) as evidence and leaves the process undecided', () => {
+  it('does not read the site fake-ip range (198.18/15) as evidence; undecided processes are grouped per binary', () => {
     expect(fused.findings.some((f) => f.category === 'proxy_client')).toBe(false);
-    const undecided = report.undecided.map((u) => u.comm);
-    expect(undecided).toContain('python3');
-    expect(undecided).toContain('mystery');
-    expect(undecided).not.toContain('sshd');
-    expect(report.undecided.find((u) => u.comm === 'python3')?.score).toBeGreaterThan(0);
+    const comms = report.undecided.flatMap((g) => g.representatives.map((p) => p.comm));
+    expect(comms).toContain('python3');
+    expect(comms).toContain('mystery');
+    const python = report.undecided.find((g) => g.representatives.some((p) => p.comm === 'python3'))!;
+    expect(python.score).toBeGreaterThan(0);
+    expect(python.interpreter).toBe(true);
+    expect(python.key).toMatch(/^[0-9a-f]{64}@[0-9a-f]{12}$/);
+    expect(report.counts.undecided).toBe(report.undecided.length);
+    expect(report.counts.undecidedProcesses).toBeGreaterThanOrEqual(report.counts.undecided);
+    for (const g of report.undecided) expect(g.representatives.length).toBeLessThanOrEqual(3);
   });
   it('produces a stable report', () => {
     expect(report.counts.workloads).toBe(3);
@@ -88,11 +94,55 @@ describe('analyze end to end', () => {
     expect(run(true).fused.findings.map((f) => f.evidence.map((e) => e.id))).toEqual(fused.findings.map((f) => f.evidence.map((e) => e.id)));
     const md = renderMarkdown(report);
     expect(md).toContain('alice-gpu1');
-    expect(md).toContain('未定论进程');
+    expect(md).toContain('未定论的二进制');
   });
   it('without binary facts the rules still run and the report lists the missing facts', () => {
     const noFacts = run(false);
     expect(noFacts.report.counts.missingFacts).toBe(8);
     expect(noFacts.fused.findings.some((f) => f.evidence.some((e) => e.producer === 'frp-go-main'))).toBe(false);
+  });
+});
+
+describe('verdict store in the pipeline', () => {
+  const ex = extract(snapshot, provider);
+  const shaOf = (comm: string): string => ex.processes.find((p) => p.comm === comm)!.exeSha256!;
+  const verdict = (comm: string, over: Partial<BinaryVerdict>): [string, BinaryVerdict] => [shaOf(comm), {
+    sha256: shaOf(comm), category: 'devtools', family: null, by: 'human', producer: 'tester', explainsProcess: true, note: '', at: '2026-12-08T00:00:00Z', ...over,
+  }];
+  const analyze = (entries: Array<[string, BinaryVerdict]>) => runPipeline({
+    snapshot, loaded, provider, binaryFacts: loadFactsDir(join(fixtures, 'facts')).facts, now: new Date('2026-12-08T01:00:00Z'), verdicts: new Map(entries),
+  });
+  const undecidedComms = (r: ReturnType<typeof analyze>) => r.report.undecided.flatMap((g) => g.representatives.map((p) => p.comm));
+  const process = (r: ReturnType<typeof analyze>, comm: string) => r.extraction.processes.find((p) => p.comm === comm)!;
+  const findingsOf = (r: ReturnType<typeof analyze>, comm: string) => {
+    const p = process(r, comm);
+    return r.fused.findings.filter((f) => f.subject.key === processKey(p.workload, p.pid, p.startTicks));
+  };
+
+  it('a human verdict is definite and decides every process running the binary', () => {
+    const r = analyze([verdict('sshd', {})]);
+    expect(findingsOf(r, 'sshd')).toMatchObject([{ category: 'devtools', grade: 'definite', allowed: true }]);
+    expect(findingsOf(r, 'sshd')[0]!.evidence[0]).toMatchObject({ source: 'human', grade: 'definite' });
+    expect(undecidedComms(r)).not.toContain('sshd');
+    expect(undecidedComms(analyze([]))).toContain('sshd');
+  });
+  it('an image verdict is source kb; benign decides the process without a finding', () => {
+    const r = analyze([verdict('sshd', { by: 'image', producer: 'ubuntu-24.04' }), verdict('systemd', { by: 'image', category: 'benign', producer: 'ubuntu-24.04' })]);
+    expect(findingsOf(r, 'sshd')[0]!.evidence[0]).toMatchObject({ source: 'kb', grade: 'definite' });
+    expect(findingsOf(r, 'systemd').flatMap((f) => f.evidence).filter((e) => e.producer.startsWith('verdict:'))).toEqual([]);
+    expect(undecidedComms(r)).not.toContain('systemd');
+  });
+  it('a model verdict is weak, source model, and never decides', () => {
+    const r = analyze([verdict('mystery', { by: 'model', category: 'tunnel', producer: 'qwen', explainsProcess: true })]);
+    expect(findingsOf(r, 'mystery')).toMatchObject([{ category: 'tunnel', grade: 'weak' }]);
+    expect(findingsOf(r, 'mystery')[0]!.evidence[0]).toMatchObject({ source: 'model', grade: 'weak' });
+    expect(undecidedComms(r)).toContain('mystery');
+  });
+  it('a verdict that does not explain processes decides the binary only', () => {
+    const r = analyze([verdict('python3', { category: 'devtools' })].map(([k, v]) => [k, { ...v, explainsProcess: false }] as [string, BinaryVerdict]));
+    expect(findingsOf(r, 'python3').filter((f) => f.category === 'devtools')).toEqual([]);
+    expect(undecidedComms(r)).toContain('python3');
+    const p = process(r, 'python3');
+    expect(r.fused.findings.some((f) => f.subject.kind === 'binary' && f.subject.key === p.exeSha256 && f.workload === p.workload)).toBe(true);
   });
 });

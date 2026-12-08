@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateSyntheticCases } from '../eval/cases-synthetic.js';
 import { contextForCase } from '../eval/cases.js';
-import { MAX_BUNDLE_BYTES, buildProcessBundle, clip } from './bundle.js';
+import { MAX_BUNDLE_BYTES, buildGroupBundle, clip } from './bundle.js';
+import { buildGroups } from '../pipeline/groups.js';
+import { zBinaryVerdict } from '../kb/verdicts.js';
 import { ChatClient } from './client.js';
-import { DEMO_KB } from './demo-kb.js';
-import { investigate, verdictToEvidence } from './investigate.js';
+import { FIXTURE_KB } from './fixture-kb.test-helper.js';
+import { investigate, verdictSuggestion } from './investigate.js';
 import { startMockServer, textReply, toolReply, VERDICT_JSON, type MockServer } from './mock-server.test-helper.js';
 import { buildSystemPrompt } from './prompt.js';
 import { checkRegexSafe, cidrContains, executeTool, MAX_TOOL_RESULT_BYTES, type InvestigationContext } from './tools.js';
@@ -21,7 +23,7 @@ const frpCase = generateSyntheticCases({ perTemplate: 1 }).find((c) => c.id === 
 async function run(handler: Parameters<typeof startMockServer>[0], options: { maxToolCalls?: number } = {}) {
   server = await startMockServer(handler);
   const client = new ChatClient({ baseUrl: server.baseUrl, apiKey: 'k', backoffMs: 1 });
-  return investigate({ client, model: 'm', kb: DEMO_KB, bundle: frpCase.bundle, context: contextForCase(frpCase, DEMO_KB), ...options });
+  return investigate({ client, model: 'm', kb: FIXTURE_KB, bundle: frpCase.bundle, context: contextForCase(frpCase, FIXTURE_KB), ...options });
 }
 
 describe('investigate', () => {
@@ -81,23 +83,31 @@ describe('investigate', () => {
   });
 });
 
-describe('verdictToEvidence', () => {
-  const subject = { kind: 'process' as const, key: 'w/1@2' };
-  const verdict = { category: 'tunnel', family: 'frp', confidence: 0.8, rationale: 'r', basis: [], nextProbes: [] };
-  it('is weak, source model, stable id; benign/unknown/unknown categories give none', () => {
-    const e = verdictToEvidence(verdict, subject, 'qwen', DEMO_KB, 't')!;
-    expect(e).toMatchObject({ grade: 'weak', source: 'model', producer: 'qwen', category: 'tunnel' });
-    expect(verdictToEvidence(verdict, subject, 'qwen', DEMO_KB, 'later')!.id).toBe(e.id);
-    expect(verdictToEvidence({ ...verdict, category: 'benign' }, subject, 'q', DEMO_KB)).toBeNull();
-    expect(verdictToEvidence({ ...verdict, category: 'unknown' }, subject, 'q', DEMO_KB)).toBeNull();
-    expect(verdictToEvidence({ ...verdict, category: 'made-up' }, subject, 'q', DEMO_KB)).toBeNull();
+describe('verdictSuggestion', () => {
+  const group = { sha256: 'a'.repeat(64), interpreter: false };
+  const verdict = { category: 'tunnel', family: 'frp', confidence: 0.8, rationale: 'looks\nlike frpc', basis: [], nextProbes: [] };
+  it('is always a model verdict that explains nothing', () => {
+    const v = verdictSuggestion(group, verdict, 'qwen', FIXTURE_KB, '2026-12-08T00:00:00Z')!;
+    expect(v).toMatchObject({ by: 'model', producer: 'qwen', category: 'tunnel', family: 'frp', explainsProcess: false, sha256: group.sha256 });
+    expect(v.note).toBe('looks like frpc (confidence 0.8)');
+    expect(zBinaryVerdict.safeParse(v).success).toBe(true);
+  });
+  it('keeps benign, drops unknown / made-up categories, interpreters and path groups, and unknown families', () => {
+    expect(verdictSuggestion(group, { ...verdict, category: 'benign', family: null }, 'q', FIXTURE_KB)?.category).toBe('benign');
+    expect(verdictSuggestion(group, { ...verdict, category: 'unknown' }, 'q', FIXTURE_KB)).toBeNull();
+    expect(verdictSuggestion(group, { ...verdict, category: 'made-up' }, 'q', FIXTURE_KB)).toBeNull();
+    expect(verdictSuggestion({ ...group, interpreter: true }, verdict, 'q', FIXTURE_KB)).toBeNull();
+    expect(verdictSuggestion({ ...group, sha256: null }, verdict, 'q', FIXTURE_KB)).toBeNull();
+    const other = verdictSuggestion(group, { ...verdict, family: 'xmrig' }, 'q', FIXTURE_KB)!;
+    expect(other.family).toBeNull();
+    expect(other.note).toContain('[family claimed: xmrig]');
   });
 });
 
 describe('prompt', () => {
   it('lists the taxonomy from the KB and the untrusted rule', () => {
-    const p = buildSystemPrompt(DEMO_KB);
-    expect(p).toContain('id: miner');
+    const p = buildSystemPrompt(FIXTURE_KB);
+    expect(p).toContain('id: mining');
     expect(p).toContain('untrusted');
     expect(p).toContain('"unknown"');
   });
@@ -110,16 +120,20 @@ describe('bundle', () => {
     const p = makeProcess(r, {
       comm: huge, argv: Array.from({ length: 200 }, () => huge), libraries: Array.from({ length: 200 }, (_, i) => `/lib/${huge}${i}`),
     });
-    const bundle = buildProcessBundle({ process: p });
+    const [group] = buildGroups({ processes: [p, { ...p, pid: p.pid + 1 }, { ...p, pid: p.pid + 2 }], weakEvidenceOf: () => [], binaries: new Map(), netns: [], isAllowed: () => false });
+    const bundle = buildGroupBundle(group!);
     expect(Buffer.byteLength(JSON.stringify(bundle))).toBeLessThanOrEqual(MAX_BUNDLE_BYTES);
-    expect((bundle.untrusted.comm as string).length).toBeLessThanOrEqual(301);
+    const reps = bundle.untrusted.representatives as Array<{ comm: string }>;
+    expect(reps[0]!.comm.length).toBeLessThanOrEqual(301);
     expect(clip('a\u0000b')).toBe('a?b');
-    expect(bundle.trusted.pid).toBe(p.pid);
+    expect(bundle.trusted.processCount).toBe(3);
+    expect(bundle.subject).toEqual({ kind: 'binary', key: group!.key });
   });
+
 });
 
 describe('tools', () => {
-  const ctx = (artifactsDir?: string): InvestigationContext => ({ ...contextForCase(frpCase, DEMO_KB, artifactsDir) });
+  const ctx = (artifactsDir?: string): InvestigationContext => ({ ...contextForCase(frpCase, FIXTURE_KB, artifactsDir) });
   const sha = frpCase.context!.binaries[0]!.sha256;
 
   it('kb_search, binary_facts, endpoint_lookup, netns_detail', async () => {
@@ -128,10 +142,10 @@ describe('tools', () => {
     const facts = JSON.parse((await executeTool(ctx(), 'binary_facts', JSON.stringify({ sha256: sha }))).content);
     expect(facts.goBuildInfo.path).toContain('fatedier/frp');
     expect(JSON.parse((await executeTool(ctx(), 'binary_facts', '{"sha256":"00"}')).content).found).toBe(false);
-    const ep = JSON.parse((await executeTool(ctx(), 'endpoint_lookup', '{"address":"pool.supportxmr.com"}')).content);
-    expect(ep.kbEndpoints[0].family).toBe('xmrig');
-    const ep2 = JSON.parse((await executeTool(ctx(), 'endpoint_lookup', '{"address":"100.101.102.103"}')).content);
-    expect(ep2.kbEndpoints[0].category).toBe('mesh-vpn');
+    const ep = JSON.parse((await executeTool(ctx(), 'endpoint_lookup', '{"address":"login.tailscale.com"}')).content);
+    expect(ep.kbEndpoints[0].family).toBe('tailscale');
+    const ep2 = JSON.parse((await executeTool(ctx(), 'endpoint_lookup', '{"address":"x.torproject.org"}')).content);
+    expect(ep2.kbEndpoints[0].family).toBe('tor');
     expect(JSON.parse((await executeTool(ctx(), 'netns_detail', '{}')).content).namespaces).toEqual([]);
   });
 
@@ -157,7 +171,7 @@ describe('tools', () => {
 
   it('caps result size and tests CIDR', async () => {
     const big = ctx();
-    big.kb = { ...DEMO_KB, families: Array.from({ length: 50 }, (_, i) => ({ ...DEMO_KB.families[0]!, id: `f${i}`, notes: 'frp '.repeat(100) })) };
+    big.kb = { ...FIXTURE_KB, families: Array.from({ length: 50 }, (_, i) => ({ ...FIXTURE_KB.families[0]!, id: `f${i}`, notes: 'frp '.repeat(100) })) };
     const out = await executeTool(big, 'kb_search', '{"query":"frp"}');
     expect(Buffer.byteLength(out.content)).toBeLessThanOrEqual(MAX_TOOL_RESULT_BYTES);
     expect(cidrContains('10.0.0.0/8', '10.2.3.4')).toBe(true);

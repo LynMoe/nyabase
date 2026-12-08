@@ -1,15 +1,20 @@
 import { UsageError, parseArgs, type Command, type Io } from './cli-args.js';
 import { analyzeCommand } from './commands/analyze.js';
+import { evalCommand } from './commands/eval.js';
+import { evalCasesCommand } from './commands/eval-cases.js';
+import { investigateCommand } from './commands/investigate.js';
 import { kbCheckCommand } from './commands/kb-check.js';
 
 /*
- * Command table. To add a command from another module (`investigate`, `eval`),
- * export a `Command` (cli-args.ts) from it and add one entry here; nothing else
- * in this file changes.
+ * Command table: one entry per command; each is a `Command` (cli-args.ts) exported from
+ * src/commands/. There are no other entry points.
  */
 export const COMMANDS: Record<string, Command> = {
   analyze: analyzeCommand,
   'kb-check': kbCheckCommand,
+  investigate: investigateCommand,
+  eval: evalCommand,
+  'eval-cases': evalCasesCommand,
 };
 
 function help(io: Io): void {

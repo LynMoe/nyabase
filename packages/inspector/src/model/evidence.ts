@@ -11,7 +11,7 @@ export const EvidenceGrade = {
   Definite: 'definite',
   /** Two or more independent pieces agree; or one highly specific heuristic. */
   Strong: 'strong',
-  /** One heuristic, or the model alone. */
+  /** One heuristic, or the model alone. The most an allowed category gets without content identity. */
   Weak: 'weak',
 } as const;
 export type EvidenceGrade = typeof EvidenceGrade[keyof typeof EvidenceGrade];
@@ -44,6 +44,24 @@ export interface Evidence {
   /** One line a human can check, e.g. "Go buildinfo path github.com/fatedier/frp/cmd/frpc". */
   detail: string;
   observedAt: string;
+  /**
+   * False for a verdict on an interpreter / shell / runtime / argv-driven tool: it decides the
+   * binary, not the processes running it (fuse.ts keeps it off the process subjects). Absent = true.
+   */
+  explainsProcess?: boolean;
+}
+
+/** Producer prefix of evidence that comes from the binary verdict store (`verdict:<by>:<producer>`). */
+export const VERDICT_PRODUCER_PREFIX = 'verdict:';
+
+/**
+ * Content identity: an adjudicated sha256 from a person (source `human`) or from the platform's
+ * image manifests (source `kb`, producer `verdict:…`). Names, paths, argv, Go module paths and
+ * traffic are all chosen by the workload's user, so only identity may vouch for an allowed category.
+ * Other `kb` evidence (endpoint intelligence) is not identity.
+ */
+export function isIdentityBacked(e: Pick<Evidence, 'source' | 'producer'>): boolean {
+  return e.source === EvidenceSource.Human || (e.source === EvidenceSource.KnowledgeBase && e.producer.startsWith(VERDICT_PRODUCER_PREFIX));
 }
 
 export interface Finding {

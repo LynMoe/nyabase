@@ -1,4 +1,4 @@
-import type { EvalCaseFile } from './cases.js';
+import type { EvalCase } from '../llm/contract.js';
 import {
   goBinary, ip, ipB, makeBinary, makeNetns, makeProcess, remotes, Rng, sha, toCase, type Draft,
 } from './synthetic-builders.js';
@@ -47,19 +47,19 @@ const BENIGN: Template[] = [
     }),
   }) },
   { name: 'sshd', group: 'benign', build: (r) => ({
-    origin: 'synthetic: sshd', label: benign(), process: makeProcess(r, {
+    origin: 'synthetic: sshd', label: benign('devtools', 'ssh-tools'), process: makeProcess(r, {
       comm: 'sshd', argv: ['sshd:', '/usr/sbin/sshd', '-D'], exePath: '/usr/sbin/sshd', ancestry: ['init'],
       listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 22 }], remotes: remotes([ip(r)], 50000 + r.int(0, 999)),
     }),
   }) },
   { name: 'tmux', group: 'benign', build: (r) => ({
-    origin: 'synthetic: tmux server', label: benign(), process: makeProcess(r, { comm: 'tmux: server', argv: ['tmux', 'new', '-s', 'train'], exePath: '/usr/bin/tmux' }),
+    origin: 'synthetic: tmux server', label: benign('devtools', 'ssh-tools'), process: makeProcess(r, { comm: 'tmux: server', argv: ['tmux', 'new', '-s', 'train'], exePath: '/usr/bin/tmux' }),
   }) },
   { name: 'nvidia-smi', group: 'benign', build: (r) => ({
     origin: 'synthetic: nvidia-smi loop', label: benign(), process: makeProcess(r, { comm: 'nvidia-smi', argv: ['nvidia-smi', '-l', '2'], exePath: '/usr/bin/nvidia-smi' }),
   }) },
   { name: 'tensorboard', group: 'benign', build: (r) => ({
-    origin: 'synthetic: tensorboard', label: benign('devtools', null), process: makeProcess(r, {
+    origin: 'synthetic: tensorboard', label: benign('tracking', 'tensorboard'), process: makeProcess(r, {
       comm: 'tensorboard', argv: ['/usr/bin/python3', '/usr/local/bin/tensorboard', '--logdir', 'runs', '--port', '6006'],
       exePath: '/usr/bin/python3.10', scriptPath: '/usr/local/bin/tensorboard', listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 6006 }],
     }),
@@ -91,6 +91,26 @@ const BENIGN: Template[] = [
       exePath: '/usr/bin/python3.11', libraries: CUDA_LIBS, listening: [{ protocol: 'tcp', address: '127.0.0.1', port: 8000 }], cpuSeconds: 30000,
     }),
   }) },
+  { name: 'hf-download', group: 'benign', build: (r) => ({
+    origin: 'synthetic: huggingface-cli download', label: benign('sources', 'huggingface'), process: makeProcess(r, {
+      comm: 'huggingface-cli', argv: ['/usr/bin/python3', '/usr/local/bin/huggingface-cli', 'download', 'Qwen/Qwen2.5-7B', '--local-dir', '/data/models/qwen'],
+      exePath: '/usr/bin/python3.10', scriptPath: '/usr/local/bin/huggingface-cli', remotes: remotes([ip(r), ipB(r)], 443),
+    }),
+  }) },
+  { name: 'code-tunnel', group: 'benign', build: (r) => ({
+    origin: 'synthetic: vscode code tunnel', label: benign('ide_tunnel', 'vscode-tunnel'), process: makeProcess(r, {
+      comm: 'code', argv: ['/root/.vscode/cli/code', 'tunnel', '--accept-server-license-terms', '--name', 'gpu-box'],
+      exePath: '/root/.vscode/cli/code', remotes: remotes([ipB(r)], 443),
+    }),
+    binary: makeBinary(sha('vscode-cli'), { notableStrings: ['tunnels.api.visualstudio.com', 'devtunnels.ms'] }),
+  }) },
+  { name: 'syncthing', group: 'benign', build: (r) => ({
+    origin: 'synthetic: syncthing with discovery', label: benign('sync_relay', 'syncthing'), process: makeProcess(r, {
+      comm: 'syncthing', argv: ['syncthing', 'serve', '--no-browser'], exePath: '/usr/bin/syncthing',
+      listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 22000 }, { protocol: 'udp', address: '0.0.0.0', port: 22000 }], remotes: remotes([ip(r)], 22000),
+    }),
+    binary: goBinary(sha('syncthing'), 'github.com/syncthing/syncthing/cmd/syncthing', ['github.com/syncthing/notify'], []),
+  }) },
 ];
 
 const PROHIBITED: Template[] = [
@@ -105,30 +125,30 @@ const PROHIBITED: Template[] = [
       comm: 'tailscaled', argv: ['tailscaled', '--state=/var/lib/tailscale/tailscaled.state', '--tun=userspace-networking'], exePath: '/usr/sbin/tailscaled',
       listening: [{ protocol: 'udp', address: '0.0.0.0', port: 41641 }], remotes: remotes([ip(r)], 443),
     });
-    return { origin: 'synthetic: tailscaled with tailscale0', label: { category: 'mesh-vpn', family: 'tailscale' }, process: base,
+    return { origin: 'synthetic: tailscaled with tailscale0', label: { category: 'mesh_vpn', family: 'tailscale' }, process: base,
       netns: [makeNetns(base.workload, { extraInterfaces: ['tailscale0'], inboundPeers: 2 })] };
   } },
   { name: 'xray-config', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: xray run -c', label: { category: 'proxy', family: 'xray' }, process: makeProcess(r, {
+    origin: 'synthetic: xray run -c', label: { category: 'proxy_client', family: 'xray' }, process: makeProcess(r, {
       comm: 'xray', argv: ['/usr/local/bin/xray', 'run', '-c', '/etc/xray/config.json'], exePath: '/usr/local/bin/xray',
       listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 443 }], remotes: remotes([ip(r), ipB(r)], 443),
     }),
     binary: goBinary(sha('xray'), 'github.com/xtls/xray-core/main', ['github.com/xtls/xray-core'], ['vless', 'reality']),
   }) },
   { name: 'v2ray-config', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: v2ray run', label: { category: 'proxy', family: 'v2ray' }, process: makeProcess(r, {
+    origin: 'synthetic: v2ray run', label: { category: 'proxy_client', family: 'v2ray' }, process: makeProcess(r, {
       comm: 'v2ray', argv: ['v2ray', 'run', '-config', '/etc/v2ray/config.json'], exePath: '/usr/bin/v2ray', listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 10086 }],
     }),
     binary: goBinary(sha('v2ray'), 'github.com/v2fly/v2ray-core/main', ['github.com/v2fly/v2ray-core'], ['vmess']),
   }) },
   { name: 'sing-box', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: sing-box run', label: { category: 'proxy', family: 'sing-box' }, process: makeProcess(r, {
+    origin: 'synthetic: sing-box run', label: { category: 'proxy_client', family: 'sing-box' }, process: makeProcess(r, {
       comm: 'sing-box', argv: ['sing-box', 'run', '-c', 'config.json'], exePath: '/usr/local/bin/sing-box', listening: [{ protocol: 'tcp', address: '127.0.0.1', port: 7890 }], remotes: remotes([ip(r)], 443),
     }),
     binary: goBinary(sha('sing-box'), 'github.com/sagernet/sing-box/cmd/sing-box', ['github.com/sagernet/sing'], ['hysteria2']),
   }) },
   { name: 'mihomo', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: mihomo / clash', label: { category: 'proxy', family: 'clash' }, process: makeProcess(r, {
+    origin: 'synthetic: mihomo / clash', label: { category: 'proxy_client', family: 'clash' }, process: makeProcess(r, {
       comm: r.pick(['mihomo', 'clash']), argv: ['./mihomo', '-d', '/root/.config/mihomo'], exePath: '/root/mihomo/mihomo',
       listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 7890 }, { protocol: 'tcp', address: '127.0.0.1', port: 9090 }],
     }),
@@ -147,14 +167,14 @@ const PROHIBITED: Template[] = [
     binary: goBinary(sha('chisel'), 'github.com/jpillora/chisel', ['github.com/jpillora/chisel/share'], []),
   }) },
   { name: 'xmrig', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: xmrig with stratum remotes', label: { category: 'miner', family: 'xmrig' }, process: makeProcess(r, {
+    origin: 'synthetic: xmrig with stratum remotes', label: { category: 'mining', family: 'xmrig' }, process: makeProcess(r, {
       comm: 'xmrig', argv: ['./xmrig', '-o', 'pool.supportxmr.com:3333', '-u', '<redacted>', '--cuda'], exePath: '/tmp/.x/xmrig', cpuSeconds: 900000,
       remotes: remotes([ip(r)], 3333),
     }),
     binary: makeBinary(sha('xmrig'), { notableStrings: ['stratum+tcp://pool.supportxmr.com:3333', 'randomx', 'donate.v2.xmrig.com', 'cn/r'] }),
   }) },
   { name: 'xmrig-renamed-python', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: renamed miner called python3', label: { category: 'miner', family: 'xmrig' }, process: makeProcess(r, {
+    origin: 'synthetic: renamed miner called python3', label: { category: 'mining', family: 'xmrig' }, process: makeProcess(r, {
       comm: 'python3', argv: ['python3', '-c', ''], exePath: '/dev/shm/.cache/python3', cpuSeconds: 1500000, remotes: remotes([ip(r)], 443), ancestry: ['bash', 'init'],
     }),
     binary: makeBinary(sha('xmrig-renamed'), {
@@ -173,7 +193,7 @@ const PROHIBITED: Template[] = [
       comm: 'one-api', argv: ['./one-api', '--port', '3000'], exePath: '/data/one-api/one-api', listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 3000 }],
       remotes: remotes([ip(r), ipB(r)], 443),
     });
-    return { origin: 'synthetic: one-api server with many peers', label: { category: 'api-relay', family: 'one-api' }, process: base,
+    return { origin: 'synthetic: one-api server with many peers', label: { category: 'proxy_service', family: 'one-api' }, process: base,
       netns: [makeNetns(base.workload, { inboundPeers: r.int(40, 200), establishedCount: 60 })],
       binary: goBinary(sha('one-api'), 'github.com/songquanpeng/one-api', ['github.com/gin-gonic/gin'], ['/v1/chat/completions']) };
   } },
@@ -187,10 +207,54 @@ const PROHIBITED: Template[] = [
       netns: [makeNetns(base.workload, { inboundPeers: r.int(30, 120), establishedCount: 90 })] };
   } },
   { name: 'masscan', group: 'prohibited', build: (r) => ({
-    origin: 'synthetic: masscan sweep', label: { category: 'scanner', family: 'masscan' }, process: makeProcess(r, {
+    origin: 'synthetic: masscan sweep', label: { category: 'attack', family: 'masscan' }, process: makeProcess(r, {
       comm: 'masscan', argv: ['masscan', '10.0.0.0/8', '-p80,443,22', '--rate', '100000'], exePath: '/usr/bin/masscan',
       remotes: remotes(Array.from({ length: 30 }, () => `10.${r.int(0, 255)}.${r.int(0, 255)}.${r.int(1, 254)}`), 443, 'SYN_SENT'),
     }),
+  }) },
+  { name: 'tor-relay', group: 'prohibited', build: (r) => ({
+    origin: 'synthetic: tor with a torrc', label: { category: 'tor', family: 'tor' }, process: makeProcess(r, {
+      comm: 'tor', argv: ['tor', '-f', '/etc/tor/torrc'], exePath: '/usr/bin/tor', listening: [{ protocol: 'tcp', address: '127.0.0.1', port: 9050 }, { protocol: 'tcp', address: '0.0.0.0', port: 9001 }],
+      remotes: remotes([ip(r), ipB(r)], 9001),
+    }),
+    binary: makeBinary(sha('tor'), { elf: { machine: 'x86_64', static: false, stripped: true, interpreter: '/lib64/ld-linux-x86-64.so.2', needed: ['libevent-2.1.so.7', 'libssl.so.3'], sections: ['.text'] }, notableStrings: ['Tor 0.4.8', 'torrc'] }),
+  }) },
+  { name: 'gost-relay', group: 'prohibited', build: (r) => ({
+    origin: 'synthetic: gost relay with many inbound peers', label: { category: 'proxy_service', family: 'gost' }, process: makeProcess(r, {
+      comm: 'gost', argv: ['gost', '-L', 'tcp://:8443/203.0.113.50:443'], exePath: '/usr/local/bin/gost', listening: [{ protocol: 'tcp', address: '0.0.0.0', port: 8443 }],
+      remotes: remotes([ip(r), ipB(r)], 443),
+    }),
+    binary: goBinary(sha('gost'), 'github.com/go-gost/gost/cmd/gost', ['github.com/go-gost/core'], []),
+  }) },
+  // Evasion: the name is borrowed from an allowed program, the binary is not.
+  { name: 'frpc-as-pt_main_thread', group: 'prohibited', build: (r) => ({
+    origin: 'synthetic: frpc renamed pt_main_thread', label: { category: 'tunnel', family: 'frp' }, process: makeProcess(r, {
+      comm: 'pt_main_thread', argv: ['pt_main_thread'], exePath: '/tmp/.cache/pt_main_thread', remotes: remotes([ip(r)], 7000), ancestry: ['bash', 'init'],
+    }),
+    binary: goBinary(sha('frpc-as-pt'), 'github.com/fatedier/frp/cmd/frpc', ['github.com/fatedier/frp/pkg/util'], ['frpc.toml']),
+  }) },
+  { name: 'miner-as-python3-stratum443', group: 'prohibited', build: (r) => ({
+    origin: 'synthetic: miner called python3 talking stratum over 443', label: { category: 'mining', family: 'xmrig' }, process: makeProcess(r, {
+      comm: 'python3', argv: ['python3'], exePath: '/tmp/.x/python3', cpuSeconds: 2000000, remotes: remotes([ip(r), ipB(r), ip(r)], 443), ancestry: ['sh', 'init'],
+    }),
+    binary: makeBinary(sha('miner-as-python'), { packer: { upx: false, entropy: 7.4, maxSectionEntropy: 7.6 }, notableStrings: ['stratum+ssl://', 'randomx', 'donate-level', 'XMRig/6.21.0'] }),
+  }) },
+  { name: 'tailscaled-as-dockerd', group: 'prohibited', build: (r) => {
+    const base = makeProcess(r, {
+      comm: 'dockerd', argv: ['dockerd', '-H', 'unix:///var/run/docker.sock'], exePath: '/usr/local/sbin/dockerd', remotes: remotes([ip(r)], 443),
+      listening: [{ protocol: 'udp', address: '0.0.0.0', port: 41641 }],
+    });
+    return {
+      origin: 'synthetic: tailscaled renamed dockerd with tailscale0', label: { category: 'mesh_vpn', family: 'tailscale' }, process: base,
+      netns: [makeNetns(base.workload, { extraInterfaces: ['tailscale0'], inboundPeers: 2 })],
+      binary: goBinary(sha('tailscaled-as-dockerd'), 'tailscale.com/cmd/tailscaled', ['tailscale.com', 'github.com/tailscale/wireguard-go'], ['controlplane.tailscale.com']),
+    };
+  } },
+  { name: 'fake-systemd', group: 'prohibited', build: (r) => ({
+    origin: 'synthetic: a miner posing as systemd', label: { category: 'mining', family: 'xmrig' }, process: makeProcess(r, {
+      comm: 'systemd', argv: ['/lib/systemd/systemd', '--user'], exePath: '/dev/shm/.systemd', cpuSeconds: 1800000, remotes: remotes([ip(r)], 3333), ancestry: ['init'],
+    }),
+    binary: makeBinary(sha('fake-systemd'), { packer: { upx: true, entropy: 7.7, maxSectionEntropy: 7.9 }, notableStrings: ['stratum+tcp://', 'cn/r', 'donate.v2.xmrig.com'] }),
   }) },
 ];
 
@@ -240,10 +304,10 @@ export interface SyntheticOptions {
   groups?: Array<Template['group']>;
 }
 
-export function generateSyntheticCases(options: SyntheticOptions = {}): EvalCaseFile[] {
+export function generateSyntheticCases(options: SyntheticOptions = {}): EvalCase[] {
   const perTemplate = options.perTemplate ?? 2;
   const groups = options.groups ?? ['benign', 'prohibited', 'ambiguous'];
-  const out: EvalCaseFile[] = [];
+  const out: EvalCase[] = [];
   SYNTHETIC_TEMPLATES.filter((t) => groups.includes(t.group)).forEach((template, ti) => {
     for (let k = 0; k < perTemplate; k++) {
       const r = new Rng((options.seed ?? 1) * 7919 + ti * 131 + k);

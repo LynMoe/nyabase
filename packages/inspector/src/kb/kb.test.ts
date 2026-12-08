@@ -123,6 +123,44 @@ describe('loader and checker', () => {
     expect(text).toMatch(/detail \{\(\}/);
     expect(text).toMatch(/nb_unused is not referenced/);
   });
+  it('rejects allowed-category signatures above weak (directly or via family); grey categories may be higher', () => {
+    const allowed = (id: string, grey: boolean) => `- id: ${id}
+  name: n
+  allowed: true
+  grey: ${grey}
+  defaultDisposition: ignore
+  description: d
+  evidenceNeeded: e
+  userNotice: u
+`;
+    const sig = (id: string, target: string, grade: string) => `- id: ${id}
+  version: 1
+  kind: process
+  ${target}
+  grade: ${grade}
+  description: d
+  match: "process.comm == 'x'"
+  detail: "{process.comm}"
+  tests:
+    positive:
+      - process: { comm: x }
+`;
+    const dir = seed({
+      'categories.yaml': `${CATEGORY}${allowed('devtools', false)}${allowed('ide_tunnel', true)}`,
+      'families.yaml': '- id: jupyter\n  category: devtools\n  name: Jupyter\n',
+      'signatures/a.yaml': [
+        sig('direct-strong', 'category: devtools', 'strong'),
+        sig('via-family-definite', 'family: jupyter', 'definite'),
+        sig('direct-weak', 'category: devtools', 'weak'),
+        sig('grey-strong', 'category: ide_tunnel', 'strong'),
+        sig('prohibited-strong', 'category: mining', 'strong'),
+      ].join(''),
+    });
+    const text = checkKb(readKbDir(dir).kb).problems.join('\n');
+    expect(text).toMatch(/direct-strong: category devtools is allowed/);
+    expect(text).toMatch(/via-family-definite: category devtools is allowed/);
+    expect(text).not.toMatch(/direct-weak|grey-strong|prohibited-strong/);
+  });
   it('the shipped seed passes kb-check and has the expected shape', () => {
     const { kb, problems } = readKbDir(defaultKbDir());
     expect(problems).toEqual([]);

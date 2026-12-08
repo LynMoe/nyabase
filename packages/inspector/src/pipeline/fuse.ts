@@ -1,5 +1,5 @@
 import type { LoadedKb } from '../kb/load.js';
-import { EvidenceGrade, EvidenceSource, GRADE_ORDER, type Evidence, type Finding } from '../model/evidence.js';
+import { EvidenceGrade, EvidenceSource, GRADE_ORDER, isIdentityBacked, type Evidence, type Finding } from '../model/evidence.js';
 import { SubjectKind, netnsKey, processKey, subjectId, type SubjectRef } from '../model/subjects.js';
 import { endpointKey } from './evaluate.js';
 import type { Extraction } from './extract.js';
@@ -11,10 +11,25 @@ import type { Extraction } from './extract.js';
  *   strong    any strong piece, or weak pieces from two or more different sources
  *             (pieces from the same source never add up)
  *   weak      otherwise
- * Model evidence is capped at weak and only ever adds; it never lowers anything.
- * A subject with definite/strong evidence of a plainly allowed category (not a
- * grey one) has the weak evidence of every other category voided: the allowed
- * software explains that traffic away. Voided evidence is reported, not lost.
+ *
+ * Model evidence is capped at weak and is not independent (it reads the same facts
+ * the rules read): it neither combines with another weak piece into strong nor
+ * counts as a second source. It only ever adds; it never lowers anything.
+ *
+ * Allowed explanations need identity, not names. Process names, paths, argv, Go
+ * module paths and traffic are all chosen by the workload's user, so evidence for a
+ * plainly allowed category (not a grey one) is above weak only when it is identity
+ * backed (`isIdentityBacked`: an adjudicated sha256 from a human or from the image
+ * manifests). Anything else is capped at weak here, whatever a signature claims
+ * (kb-check rejects such signatures, this is the defence in depth), and allowed
+ * categories never combine weak pieces into strong. A subject with identity-backed
+ * allowed evidence of grade strong or better has the weak evidence of every other
+ * category voided: the allowed software explains that traffic away. Grey categories
+ * never void. Voided evidence is reported, not lost.
+ *
+ * A verdict with explainsProcess = false decides the binary, not the processes
+ * running it: it becomes a finding on the (workload, binary) subject and is never
+ * spread to processes, so it cannot void process-level evidence.
  */
 
 export interface VoidedEvidence {
@@ -30,21 +45,33 @@ export interface FuseResult {
   voided: VoidedEvidence[];
 }
 
-/** The grade a set of evidence supports (empty = weak, callers do not ask). */
-export function gradeOf(evidence: readonly Evidence[]): EvidenceGrade {
+/**
+ * The grade a set of evidence supports (empty = weak, callers do not ask). `combine` = false
+ * is the rule for allowed categories: the best single piece, no weak + weak = strong.
+ */
+export function gradeOf(evidence: readonly Evidence[], combine = true): EvidenceGrade {
   let best: EvidenceGrade = EvidenceGrade.Weak;
   const weakSources = new Set<string>();
   for (const e of evidence) {
     if (e.grade === EvidenceGrade.Definite) return EvidenceGrade.Definite;
     if (e.grade === EvidenceGrade.Strong) best = EvidenceGrade.Strong;
-    else weakSources.add(e.source);
+    else if (e.source !== EvidenceSource.Model) weakSources.add(e.source);
   }
-  if (best === EvidenceGrade.Weak && weakSources.size >= 2) return EvidenceGrade.Strong;
+  if (combine && best === EvidenceGrade.Weak && weakSources.size >= 2) return EvidenceGrade.Strong;
   return best;
 }
 
-function capModel(e: Evidence): Evidence {
-  return e.source === EvidenceSource.Model && e.grade !== EvidenceGrade.Weak ? { ...e, grade: EvidenceGrade.Weak } : e;
+/** The ceilings above: model evidence is weak, allowed-category evidence without content identity is weak. */
+function capEvidence(e: Evidence, loaded: LoadedKb): Evidence {
+  if (e.grade === EvidenceGrade.Weak) return e;
+  const meta = loaded.categories.get(e.category);
+  const capped = e.source === EvidenceSource.Model || (meta?.allowed === true && !meta.grey && !isIdentityBacked(e));
+  return capped ? { ...e, grade: EvidenceGrade.Weak } : e;
+}
+
+function isPlainlyAllowed(loaded: LoadedKb, category: string): boolean {
+  const meta = loaded.categories.get(category);
+  return meta?.allowed === true && !meta.grey;
 }
 
 interface Target {
@@ -55,33 +82,44 @@ interface Target {
 
 function targetIndex(extraction: Extraction): {
   targets: Map<string, Target>;
-  expand: (subject: SubjectRef) => Target[];
+  expand: (evidence: Evidence) => Target[];
 } {
   const targets = new Map<string, Target>();
+  const direct = new Map<string, Target>();
   const add = (ref: SubjectRef, workload: string): Target => {
     const t: Target = { ref, workload, evidence: new Map() };
-    targets.set(subjectId(ref), t);
+    targets.set(`${workload}\0${subjectId(ref)}`, t);
+    direct.set(subjectId(ref), t);
     return t;
   };
   const byExe = new Map<string, Target[]>();
+  // verdicts that do not explain processes: one target per (workload, binary)
+  const binaryTargets = new Map<string, Target[]>();
   const byEndpoint = new Map<string, Target[]>();
   for (const p of extraction.processes) {
     const t = add({ kind: SubjectKind.Process, key: processKey(p.workload, p.pid, p.startTicks) }, p.workload);
-    if (p.exeSha256) byExe.set(p.exeSha256, [...(byExe.get(p.exeSha256) ?? []), t]);
+    if (p.exeSha256) {
+      byExe.set(p.exeSha256, [...(byExe.get(p.exeSha256) ?? []), t]);
+      const own = binaryTargets.get(p.exeSha256) ?? [];
+      if (!own.some((b) => b.workload === p.workload)) {
+        binaryTargets.set(p.exeSha256, [...own, add({ kind: SubjectKind.Binary, key: p.exeSha256 }, p.workload)]);
+      }
+    }
     for (const key of new Set(p.remotes.map((r) => endpointKey(r.protocol, r.address, r.port)))) {
       byEndpoint.set(key, [...(byEndpoint.get(key) ?? []), t]);
     }
   }
   for (const n of extraction.netns) add({ kind: SubjectKind.Netns, key: netnsKey(n.workload, n.inode) }, n.workload);
-  const expand = (subject: SubjectRef): Target[] => {
+  const expand = (e: Evidence): Target[] => {
+    const subject = e.subject;
     switch (subject.kind) {
       case SubjectKind.Process:
       case SubjectKind.Netns: {
-        const t = targets.get(subjectId(subject));
+        const t = direct.get(subjectId(subject));
         return t ? [t] : [];
       }
       case SubjectKind.Binary:
-        return byExe.get(subject.key) ?? [];
+        return e.explainsProcess === false ? (binaryTargets.get(subject.key) ?? []) : (byExe.get(subject.key) ?? []);
       case SubjectKind.Endpoint:
         return byEndpoint.get(subject.key) ?? [];
       default:
@@ -117,8 +155,8 @@ function groupByCategory(list: Iterable<Evidence>): Map<string, Evidence[]> {
 export function fuse(extraction: Extraction, evidence: readonly Evidence[], loaded: LoadedKb): FuseResult {
   const { targets, expand } = targetIndex(extraction);
   for (const raw of evidence) {
-    const e = capModel(raw);
-    for (const target of expand(e.subject)) target.evidence.set(e.id, e);
+    const e = capEvidence(raw, loaded);
+    for (const target of expand(e)) target.evidence.set(e.id, e);
   }
 
   const findings: Finding[] = [];
@@ -127,10 +165,7 @@ export function fuse(extraction: Extraction, evidence: readonly Evidence[], load
     if (target.evidence.size === 0) continue;
     const byCategory = groupByCategory(target.evidence.values());
     const explainers = [...byCategory.entries()]
-      .filter(([category, list]) => {
-        const meta = loaded.categories.get(category);
-        return meta?.allowed === true && !meta.grey && GRADE_ORDER[gradeOf(list)] >= GRADE_ORDER[EvidenceGrade.Strong];
-      })
+      .filter(([category, list]) => isPlainlyAllowed(loaded, category) && GRADE_ORDER[gradeOf(list, false)] >= GRADE_ORDER[EvidenceGrade.Strong])
       .map(([category]) => category)
       .sort();
     const kept: Evidence[] = [];
@@ -145,7 +180,7 @@ export function fuse(extraction: Extraction, evidence: readonly Evidence[], load
         subject: target.ref,
         category,
         family: familyOf(list),
-        grade: gradeOf(list),
+        grade: gradeOf(list, !isPlainlyAllowed(loaded, category)),
         allowed: loaded.categories.get(category)?.allowed ?? false,
         evidence: sortEvidence(list),
         kbVersion: loaded.kb.version,

@@ -28,6 +28,11 @@ function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
+/** Interpreters, shells and runtimes: the binary says nothing about the script or code it runs. */
+export function isInterpreter(exePath: string | null, argv: string[]): boolean {
+  return INTERPRETER.test(baseName(exePath ?? argv[0] ?? ''));
+}
+
 const INLINE_CODE: Record<string, string[]> = {
   python: ['-c', '-m'],
   node: ['-e', '-p', '--eval', '--print'],
@@ -39,8 +44,8 @@ const OPTIONS_WITH_VALUE = new Set(['-W', '-X', '-r', '--require', '-I', '--impo
 
 /** The script an interpreter runs, from argv; null when it runs inline code (-c / -m / -e), stdin, or the exe is not an interpreter. */
 export function scriptPathOf(exePath: string | null, argv: string[]): string | null {
+  if (!isInterpreter(exePath, argv)) return null;
   const interpreter = baseName(exePath ?? argv[0] ?? '');
-  if (!INTERPRETER.test(interpreter)) return null;
   const args = argv.slice(1);
   if (interpreter === 'java') {
     const jar = args.indexOf('-jar');

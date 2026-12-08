@@ -42,7 +42,7 @@ describe('cli', () => {
     expect(await main(['analyze'], a.io)).toBe(2);
     expect(a.err.join('\n')).toMatch(/missing --snapshot/);
     expect(await main(['nope'], io().io)).toBe(2);
-    expect(Object.keys(COMMANDS)).toEqual(['analyze', 'kb-check']);
+    expect(Object.keys(COMMANDS)).toEqual(['analyze', 'kb-check', 'investigate', 'eval', 'eval-cases']);
   });
 });
 

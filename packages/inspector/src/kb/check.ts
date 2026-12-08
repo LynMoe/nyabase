@@ -129,8 +129,27 @@ function checkSignature(signature: KbSignature, rules: Set<string>, problems: st
   return tests;
 }
 
+/**
+ * Allowed explanations need identity, not names (see pipeline/fuse.ts): a signature reads names,
+ * paths, argv, module paths or traffic, all chosen by the user, so for a plainly allowed
+ * (non-grey) category it may only say `weak`. Strong / definite allowed evidence comes from
+ * adjudicated sha256 verdicts (kb/verdicts.ts).
+ */
+function allowedGradeProblems(kb: KnowledgeBase): string[] {
+  const categories = new Map(kb.categories.map((c) => [c.id, c]));
+  const families = new Map(kb.families.map((f) => [f.id, f]));
+  const problems: string[] = [];
+  for (const s of kb.signatures) {
+    const category = categories.get(s.category ?? families.get(s.family ?? '')?.category ?? '');
+    if (category?.allowed && !category.grey && s.grade !== 'weak') {
+      problems.push(`signature ${s.id}: category ${category.id} is allowed, so the grade can only be weak (got ${s.grade}); allowed explanations need content identity, not names`);
+    }
+  }
+  return problems;
+}
+
 export function checkKb(kb: KnowledgeBase): KbCheckResult {
-  const problems = referenceProblems(kb);
+  const problems = [...referenceProblems(kb), ...allowedGradeProblems(kb)];
   const rules = yaraRuleNames(kb.yara);
   let tests = 0;
   for (const signature of kb.signatures) tests += checkSignature(signature, rules, problems);

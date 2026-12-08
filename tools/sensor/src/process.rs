@@ -123,17 +123,22 @@ pub fn read_exe(dir: &Path, cache: &mut HashCache) -> Result<Option<Exe>, String
     Ok(Some(exe))
 }
 
-fn read_argv(dir: &Path) -> io::Result<(Vec<String>, bool)> {
-    let (raw, more) = read_capped(&dir.join("cmdline"), CMDLINE_READ_CAP)?;
+/// Splits a raw cmdline on NULs. Trailing empty entries are dropped: the terminating NUL, and the
+/// NUL padding processes such as `(sd-pam)` leave after rewriting their own cmdline.
+fn split_argv(raw: &[u8]) -> Vec<String> {
     let mut parts: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
-    if parts.last().is_some_and(|p| p.is_empty()) {
+    while parts.last().is_some_and(|p| p.is_empty()) {
         parts.pop();
     }
-    let args: Vec<String> = parts
+    parts
         .iter()
         .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect();
-    let (argv, truncated) = redact::redact_and_cap(&args);
+        .collect()
+}
+
+fn read_argv(dir: &Path) -> io::Result<(Vec<String>, bool)> {
+    let (raw, more) = read_capped(&dir.join("cmdline"), CMDLINE_READ_CAP)?;
+    let (argv, truncated) = redact::redact_and_cap(&split_argv(&raw));
     Ok((argv, truncated || more))
 }
 
@@ -239,5 +244,19 @@ pub fn read_process(
     ProcessRead {
         process: Some(process),
         notes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_argv;
+
+    #[test]
+    fn argv_drops_trailing_empty_entries() {
+        assert_eq!(split_argv(b"sshd\0-D\0"), ["sshd", "-D"]);
+        assert_eq!(split_argv(b"(sd-pam)\0\0\0\0\0\0"), ["(sd-pam)"]);
+        assert_eq!(split_argv(b"prog\0\0arg\0\0\0"), ["prog", "", "arg"]);
+        assert!(split_argv(b"\0\0\0").is_empty());
+        assert!(split_argv(b"").is_empty());
     }
 }

@@ -91,7 +91,6 @@ export function evaluateSignatures(loaded: LoadedKb, extraction: Extraction, obs
     for (const intel of matchingEndpoints(loaded.kb.endpoints, endpoint.address, endpoint.names)) {
       const category = categoryOf(loaded, intel);
       if (category === null) continue;
-      const meta = loaded.categories.get(category);
       const target = (intel.kind === 'domain' ? endpoint.names.find((n) => domainMatches(intel.value, n)) : undefined) ?? endpoint.address;
       const detail = `${endpoint.protocol} ${target}:${endpoint.port} is listed (${intel.kind} ${intel.value})${intel.note ? `: ${intel.note}` : ''}`;
       out.push({
@@ -99,8 +98,8 @@ export function evaluateSignatures(loaded: LoadedKb, extraction: Extraction, obs
         subject,
         category,
         family: intel.family,
-        // Traffic to a service of an allowed category explains traffic away; anything else is only a hint.
-        grade: meta?.allowed && !meta.grey ? 'strong' : 'weak',
+        // A domain the user chose to connect to is not identity: it never explains anything away.
+        grade: 'weak',
         source: EvidenceSource.KnowledgeBase,
         producer: `${ENDPOINT_INTEL_PRODUCER}:${intel.value}`,
         producerVersion: '1',

@@ -30,10 +30,10 @@ describe('evaluateSignatures', () => {
     const ex: Extraction = { ...empty, processes: [{ ...DEFAULT_PROCESS, comm: 'xmrig', argv: ['xmrig'] }] };
     expect(evaluateSignatures(loaded, ex, at).map((e) => e.id)).toEqual(evaluateSignatures(loaded, ex, 'later').map((e) => e.id));
   });
-  it('matches endpoint intelligence: allowed domains are strong, the site fake-ip range is not listed', () => {
+  it('matches endpoint intelligence: listed domains are weak (a destination is not identity), the site fake-ip range is not listed', () => {
     const ex: Extraction = { ...empty, endpoints: [endpointFactsOf('203.0.113.1', 443, 'tcp', ['api.wandb.ai']), endpointFactsOf('198.18.3.4', 443, 'tcp'), endpointFactsOf('10.0.0.1', 443, 'tcp')] };
     const evidence = evaluateSignatures(loaded, ex, at);
-    expect(evidence.find((e) => e.category === 'tracking')).toMatchObject({ grade: 'strong', source: 'kb', family: 'wandb' });
+    expect(evidence.find((e) => e.category === 'tracking')).toMatchObject({ grade: 'weak', source: 'kb', family: 'wandb' });
     expect(evidence).toHaveLength(1);
   });
 });

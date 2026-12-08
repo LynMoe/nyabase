@@ -21,12 +21,77 @@ Rules of thumb (they come from the design and the repo's AGENTS.md):
   binaries, never collects `environ`, and redacts secrets in argv.
 - Extractors produce facts, signatures in the knowledge base produce
   evidence. Knowledge lives in `kb/`, not in code.
-- Evidence from the model is `weak` at most and never lowers other evidence.
+- Evidence from the model is `weak` at most and never lowers other evidence. It is not independent
+  (it reads the same facts the rules read): it neither combines with another weak piece into
+  `strong` nor counts as a second source.
+- **Allowed explanations need identity, not names.** Process names, paths, argv, Go module paths and
+  traffic are all chosen by the workload's user, so evidence for an allowed category (devtools,
+  tracking, sources; grey categories excepted, they never void anything) is above `weak` only when it
+  comes from content identity: an adjudicated sha256 (source `human`, or `kb` from an image
+  verdict, see the verdict store). Enforced twice: `kb-check` rejects any signature whose category
+  (directly or via family) is allowed and whose grade is above `weak` (those signatures stay, as
+  weak context and for ranking), and fusion (`pipeline/fuse.ts`) caps allowed-category evidence that
+  is not identity backed at `weak`, never combines weak pieces of an allowed category into `strong`,
+  and only lets identity-backed `strong`+ allowed evidence void other categories' weak evidence.
+  Endpoint intelligence (a domain the user connected to) is weak too.
 - Pilot data (snapshots, artifacts, reports) holds users' command lines:
   it lives only under the git-ignored `.local/inspector/`, never in the repo.
 - The model gateway credentials are read from an env file path given on the
   command line (`.local/inspector/litellm.env`); never commit or log them.
 - Source size limits apply (800 lines a file, 150 a function).
+
+## Binary verdict store (the content-addressed KB)
+
+Each binary is adjudicated once, by sha256, and never re-checked. JSONL, one verdict per line
+(`src/kb/verdicts.ts`): `{ sha256, category (KB id or "benign"), family, by, producer, explainsProcess, note, at }`.
+`by` is `human` (producer = person), `image` (the binary is in a platform image's rootfs manifest;
+producer = image id) or `model` (a suggestion; producer = model name). A later line overrides an
+earlier one for the same sha256, except that human beats image beats model whatever the order.
+
+`explainsProcess` **defaults to false**. It is true only for fixed-function binaries whose behaviour
+does not depend on argv: systemd*, cron, rsyslogd, dbus-daemon, agetty, journald, sshd,
+containerd / dockerd, udevadm and the like. Tools whose behaviour is chosen by argv or input (ssh,
+socat, nc, curl, wget, rsync, the docker CLI) and every interpreter and shell (python, node, bash,
+java, perl, ruby) are false even when they ship in the image: the binary is fine but says nothing
+about the script or command line it runs. Such a verdict only decides the binary (a finding on the
+workload's binary subject); process-level evidence (remotes, listeners, argv signatures) of the
+processes running it is never voided by it, and those processes stay undecided.
+
+`analyze --verdicts FILE` turns verdicts into evidence on every process running that sha256:
+human / image give grade `definite` (source `human` / `kb`), model gives `weak` (source `model`,
+never decides). A "benign" verdict marks the processes it explains as decided without a finding.
+
+## Undecided = per binary
+
+A process is decided when it has a definite / strong finding, or a non-model verdict explains it;
+otherwise it is undecided and belongs to a group of its executable: sha256; processes without an exe
+hash (over the hash cap) group by exe path and are flagged; interpreters group by (sha256, script).
+Group keys are safe strings (`<sha256>`, `<sha256>@<script hash>` or `@inline`, `nohash:<path hash>`).
+`report.json` carries each group with up to three representative processes, the binary facts, the
+weak evidence and a ranking score; `report.md` lists groups. `investigate` runs the model on a group:
+the bundle is the binary's facts plus the representatives, untrusted strings capped.
+
+## Commands
+
+All through one CLI (`pnpm --filter @nyabase/inspector cli <command>`, `src/cli.ts`):
+
+```
+analyze --snapshot F [--facts-dir D] [--kb D] [--inventory F] [--verdicts F] --out DIR
+investigate --report DIR --env F --model M [--limit N] [--min-score N] [--artifacts D] [--kb D] [--concurrency 4] --out FILE
+eval-cases --out FILE [--kb D] [--seed 1] [--per-template 2] [--no-synthetic] [--corpus DIR] [--from-report DIR --labels F]
+eval --env F --cases FILE --models a,b --out DIR [--kb D] [--concurrency 4] [--limit N] [--resume]
+kb-check [--kb D]
+```
+
+`investigate` appends model suggestions to FILE in the verdict format (always `by: "model"`, the
+model has no way to emit another) and writes the full trace to the sibling `.trace.jsonl`.
+Interpreter groups and groups without an exe hash have no per-binary verdict: trace only.
+Eval cases come from three sources, all on real KB ids: synthetic templates (including evasion
+ones: renamed frpc, a miner called python3, tailscaled called dockerd, a fake systemd), the corpus
+(`.local/inspector/corpus`: `manifest.json` array + `facts/<sha256>.json`; each binary under its
+real name and two evasive names), and pilot groups labelled by a human
+(`--from-report DIR --labels F`, JSONL `{ key, category, family, note }`, the bundle is exactly the
+one `investigate` builds). Tests use the small fixture KB in `src/__fixtures__/kb`.
 
 ## Pilot flow (offline, before the online services exist)
 
@@ -36,5 +101,5 @@ Rules of thumb (they come from the design and the repo's AGENTS.md):
 3. `docker run --network none --read-only nyabase-analyzer` over the
    artifacts → `facts/<sha256>.json`.
 4. `inspector analyze` → findings report; `inspector investigate` runs the
-   model on what the rules left undecided; `inspector eval` compares models
+   model on the undecided binaries; `inspector eval-cases` + `inspector eval` compare models
    on labelled cases.

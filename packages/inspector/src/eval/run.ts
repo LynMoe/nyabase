@@ -3,14 +3,15 @@ import { join } from 'node:path';
 import type { KnowledgeBase } from '../kb/format.js';
 import type { ChatClient } from '../llm/client.js';
 import { investigate } from '../llm/investigate.js';
-import { contextForCase, type EvalCaseFile } from './cases.js';
+import type { EvalCase } from '../llm/contract.js';
+import { contextForCase } from './cases.js';
 import { computeMetrics, type EvalRecord, type ModelMetrics } from './metrics.js';
 import { renderReport } from './report.js';
 
 export interface EvalRunOptions {
   client: ChatClient;
   models: string[];
-  cases: EvalCaseFile[];
+  cases: EvalCase[];
   kb: KnowledgeBase;
   outDir: string;
   /** In-flight investigations per model. */

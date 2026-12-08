@@ -1,18 +1,13 @@
 import type { LoadedKb } from '../kb/load.js';
+import type { BinaryVerdict } from '../kb/verdicts.js';
 import { EvidenceGrade, GRADE_ORDER, type Evidence, type Finding } from '../model/evidence.js';
 import type { ProcessFacts } from '../model/facts.js';
 import { SubjectKind, processKey, subjectId, type SubjectRef } from '../model/subjects.js';
 import type { InspectionHost } from '@nyabase/common';
 import type { Extraction } from './extract.js';
 import type { FuseResult } from './fuse.js';
-
-export interface ReportEvidence {
-  id: string;
-  source: string;
-  grade: EvidenceGrade;
-  producer: string;
-  detail: string;
-}
+import { buildGroups, type ReportEvidence, type UndecidedGroup } from './groups.js';
+import { decidedByVerdict } from './verdict-evidence.js';
 
 export interface ReportFinding {
   subject: SubjectRef & { label: string };
@@ -23,22 +18,6 @@ export interface ReportFinding {
   grade: EvidenceGrade;
   allowed: boolean;
   evidence: ReportEvidence[];
-}
-
-export interface UndecidedProcess {
-  workload: string;
-  key: string;
-  pid: number;
-  startTicks: string;
-  comm: string;
-  argv: string[];
-  exePath: string | null;
-  exeSha256: string | null;
-  /** Rough "worth a look" score; 0 means nothing stands out. */
-  score: number;
-  reasons: string[];
-  /** Categories of weak findings on it. */
-  weakCategories: string[];
 }
 
 export interface Report {
@@ -54,7 +33,9 @@ export interface Report {
     evidence: number;
     voidedEvidence: number;
     findings: Record<EvidenceGrade, number>;
+    /** Undecided binary groups, and the processes in them. */
     undecided: number;
+    undecidedProcesses: number;
     undecidedWorthALook: number;
     missingFacts: number;
   };
@@ -65,29 +46,10 @@ export interface Report {
     processes: number;
     findings: ReportFinding[];
   }>;
-  undecided: UndecidedProcess[];
+  /** Undecided processes grouped per binary (see groups.ts), worst first. */
+  undecided: UndecidedGroup[];
   /** Executables running in workloads without static facts yet (for the artifact fetch step). */
   missingFacts: string[];
-}
-
-const LOOPBACK = /^(127\.|::1$)/;
-
-function undecidedScore(p: ProcessFacts, weak: string[]): { score: number; reasons: string[] } {
-  const reasons: string[] = [];
-  let score = 0;
-  const add = (points: number, reason: string): void => {
-    score += points;
-    reasons.push(reason);
-  };
-  if (weak.length > 0) add(3 * weak.length, `weak evidence: ${weak.join(', ')}`);
-  if (p.exeMemfd) add(3, 'runs from memfd');
-  if (p.exeDeleted) add(3, 'executable deleted');
-  const publicRemotes = p.remotes.filter((r) => !LOOPBACK.test(r.address));
-  if (publicRemotes.length > 0) add(2, `${publicRemotes.length} remote connection(s)`);
-  const exposed = p.listening.filter((l) => !LOOPBACK.test(l.address));
-  if (exposed.length > 0) add(1, `listening on ${exposed.map((l) => `${l.protocol}/${l.port}`).join(', ')}`);
-  if (p.cpuSeconds >= 3600) add(1, `${Math.round(p.cpuSeconds / 3600)} h CPU`);
-  return { score, reasons };
 }
 
 function labelOf(subject: SubjectRef, processes: Map<string, ProcessFacts>): string {
@@ -95,6 +57,7 @@ function labelOf(subject: SubjectRef, processes: Map<string, ProcessFacts>): str
     const p = processes.get(subject.key);
     return p ? `${p.comm} (pid ${p.pid})` : subject.key;
   }
+  if (subject.kind === SubjectKind.Binary) return `binary ${subject.key.slice(0, 12)}`;
   return subject.kind === SubjectKind.Netns ? `netns ${subject.key.slice(subject.key.lastIndexOf(':') + 1)}` : subject.key;
 }
 
@@ -104,6 +67,7 @@ export function buildReport(input: {
   evidence: Evidence[];
   fused: FuseResult;
   host: InspectionHost | null;
+  verdicts?: ReadonlyMap<string, BinaryVerdict>;
   takenAt: string | null;
   now: Date;
 }): Report {
@@ -119,42 +83,38 @@ export function buildReport(input: {
       family: f.family,
       grade: f.grade,
       allowed: f.allowed,
-      evidence: f.evidence.map((e) => ({ id: e.id, source: e.source, grade: e.grade, producer: e.producer, detail: e.detail })),
+      evidence: f.evidence.map((e) => ({ id: e.id, category: e.category, source: e.source, grade: e.grade, producer: e.producer, detail: e.detail })),
     };
   };
   const findingsByWorkload = new Map<string, ReportFinding[]>();
   const decided = new Set<string>();
-  const weakByProcess = new Map<string, string[]>();
+  const weakByProcess = new Map<string, ReportEvidence[]>();
   const counts: Record<EvidenceGrade, number> = { definite: 0, strong: 0, weak: 0 };
   for (const f of fused.findings) {
     counts[f.grade] += 1;
     findingsByWorkload.set(f.workload, [...(findingsByWorkload.get(f.workload) ?? []), toFinding(f)]);
     const id = subjectId(f.subject);
+    if (f.subject.kind !== SubjectKind.Process) continue;
     if (GRADE_ORDER[f.grade] >= GRADE_ORDER[EvidenceGrade.Strong]) decided.add(id);
-    else weakByProcess.set(id, [...(weakByProcess.get(id) ?? []), f.category]);
+    else {
+      const list = weakByProcess.get(id) ?? [];
+      for (const e of f.evidence) list.push({ id: e.id, category: e.category, source: e.source, grade: e.grade, producer: e.producer, detail: e.detail });
+      weakByProcess.set(id, list);
+    }
   }
 
-  const undecided: UndecidedProcess[] = [];
-  for (const p of extraction.processes) {
-    const key = processKey(p.workload, p.pid, p.startTicks);
-    if (decided.has(`${SubjectKind.Process}:${key}`)) continue;
-    const weak = weakByProcess.get(`${SubjectKind.Process}:${key}`) ?? [];
-    const { score, reasons } = undecidedScore(p, weak);
-    undecided.push({
-      workload: p.workload,
-      key,
-      pid: p.pid,
-      startTicks: p.startTicks,
-      comm: p.comm,
-      argv: p.argv.slice(0, 32),
-      exePath: p.exePath,
-      exeSha256: p.exeSha256,
-      score,
-      reasons,
-      weakCategories: weak,
-    });
-  }
-  undecided.sort((a, b) => b.score - a.score || a.workload.localeCompare(b.workload) || a.pid - b.pid);
+  const verdicts = input.verdicts ?? new Map<string, BinaryVerdict>();
+  const open = extraction.processes.filter((p) => {
+    const id = `${SubjectKind.Process}:${processKey(p.workload, p.pid, p.startTicks)}`;
+    return !decided.has(id) && !decidedByVerdict(verdicts, p.exeSha256);
+  });
+  const undecided = buildGroups({
+    processes: open,
+    weakEvidenceOf: (p) => weakByProcess.get(`${SubjectKind.Process}:${processKey(p.workload, p.pid, p.startTicks)}`) ?? [],
+    binaries: extraction.binaries,
+    netns: extraction.netns,
+    isAllowed: (category) => loaded.categories.get(category)?.allowed ?? false,
+  });
 
   const processesOf = new Map<string, number>();
   for (const p of extraction.processes) processesOf.set(p.workload, (processesOf.get(p.workload) ?? 0) + 1);
@@ -172,6 +132,7 @@ export function buildReport(input: {
       voidedEvidence: fused.voided.length,
       findings: counts,
       undecided: undecided.length,
+      undecidedProcesses: open.length,
       undecidedWorthALook: undecided.filter((u) => u.score > 0).length,
       missingFacts: extraction.missingFacts.length,
     },
@@ -201,7 +162,7 @@ export function renderMarkdown(report: Report): string {
     `- 知识库版本: \`${report.kbVersion}\`${report.host ? `；主机 ${report.host.hostname}，采样 ${report.host.takenAt}` : ''}`,
     `- 工作负载 ${c.workloads} 个，进程 ${c.processes} 个（宿主进程 ${c.hostProcesses} 个未计入），网络命名空间 ${c.netns} 个，远端 ${c.endpoints} 个`,
     `- 证据 ${c.evidence} 条（被允许类别冲抵 ${c.voidedEvidence} 条）；发现：definite ${c.findings.definite}，strong ${c.findings.strong}，weak ${c.findings.weak}`,
-    `- 未定论进程 ${c.undecided} 个（其中值得看的 ${c.undecidedWorthALook} 个）；缺少静态事实的可执行文件 ${c.missingFacts} 个`,
+    `- 未定论：${c.undecided} 个二进制（${c.undecidedProcesses} 个进程），其中值得看的 ${c.undecidedWorthALook} 个；缺少静态事实的可执行文件 ${c.missingFacts} 个`,
     '',
   );
   const ordered = [...report.workloads].sort((a, b) => worst(b) - worst(a) || a.id.localeCompare(b.id));
@@ -217,15 +178,36 @@ export function renderMarkdown(report: Report): string {
       lines.push('');
     }
   }
-  lines.push('## 未定论进程（待模型调查）', '');
+  lines.push('## 未定论的二进制（待模型调查）', '');
   const worth = report.undecided.filter((u) => u.score > 0);
   if (worth.length === 0) lines.push('没有。', '');
-  for (const u of worth.slice(0, MAX_UNDECIDED_LISTED)) {
-    lines.push(`- ${u.workload} · ${u.comm} (pid ${u.pid}) · ${u.reasons.join('；')} · \`${clip(u.argv.join(' '), 160)}\``);
-  }
-  if (worth.length > MAX_UNDECIDED_LISTED) lines.push(`- … 另有 ${worth.length - MAX_UNDECIDED_LISTED} 个`);
-  lines.push('', `另有 ${c.undecided - worth.length} 个进程没有任何异常迹象，完整列表见 report.json。`, '');
+  for (const g of worth.slice(0, MAX_UNDECIDED_LISTED)) lines.push(...renderGroup(g));
+  if (worth.length > MAX_UNDECIDED_LISTED) lines.push(`- … 另有 ${worth.length - MAX_UNDECIDED_LISTED} 组`);
+  lines.push('', `另有 ${c.undecided - worth.length} 组没有任何异常迹象，完整列表见 report.json。`, '');
   return lines.join('\n');
+}
+
+function binarySummary(g: UndecidedGroup): string {
+  const b = g.binary;
+  if (!b) return g.noHash ? '没有 exe 哈希（按路径分组）' : '没有静态事实';
+  const parts = [b.magic.split(',')[0] ?? b.format, `${Math.round(b.size / 1024)} KiB`];
+  if (b.goBuildInfo) parts.push(`go ${b.goBuildInfo.path || b.goBuildInfo.mainModule}`);
+  if (b.packer.upx) parts.push('UPX');
+  if (b.yara.length > 0) parts.push(`yara ${b.yara.join(',')}`);
+  return parts.join('；');
+}
+
+function renderGroup(g: UndecidedGroup): string[] {
+  const head = `- **${g.score}** \`${g.key.slice(0, 20)}\` · ${g.exePaths.join(', ') || '(无路径)'}${g.interpreter ? ' · 解释器' : ''} · ${g.processCount} 个进程 / ${g.workloadCount} 个工作负载`;
+  const lines = [head, `  - 二进制：${binarySummary(g)}`];
+  if (g.reasons.length > 0) lines.push(`  - 迹象：${g.reasons.join('；')}`);
+  for (const e of g.weakEvidence.slice(0, 5)) lines.push(`  - [weak/${e.source}] ${e.category}: ${clip(e.detail, 120)}`);
+  for (const p of g.representatives) {
+    const remotes = p.remotes.slice(0, 3).map((r) => `${r.address}:${r.port}`).join(' ');
+    const listening = p.listening.slice(0, 3).map((l) => `${l.protocol}/${l.port}`).join(' ');
+    lines.push(`  - ${p.workload} · ${p.comm} · \`${clip(p.argv.join(' '), 140)}\`${remotes ? ` · → ${remotes}` : ''}${listening ? ` · 监听 ${listening}` : ''}`);
+  }
+  return lines;
 }
 
 function worst(w: Report['workloads'][number]): number {

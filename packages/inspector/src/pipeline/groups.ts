@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto';
+import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
+import type { EvidenceGrade } from '../model/evidence.js';
+import { isInterpreter } from './extract.js';
+
+/*
+ * Undecided = per binary. A process nobody has decided (no definite / strong
+ * finding, no non-model verdict that explains it) belongs to a group of its
+ * executable: the sha256 (the binary is adjudicated once, wherever it runs).
+ * Processes without an exe hash (over the hash cap, unreadable) group by exe
+ * path and are flagged. Interpreters and shells say nothing about the script they
+ * run, so their group key is (sha256, script path). Group keys are safe strings:
+ * the sha256, or a short hash of the path, never the path itself.
+ */
+
+export interface ReportEvidence {
+  id: string;
+  category: string;
+  source: string;
+  grade: EvidenceGrade;
+  producer: string;
+  detail: string;
+}
+
+export interface UndecidedGroup {
+  /** `<sha256>`, `<sha256>@<script hash>` / `<sha256>@inline` for interpreters, `nohash:<path hash>` without an exe hash. */
+  key: string;
+  sha256: string | null;
+  /** No exe hash: grouped by path (or comm). */
+  noHash: boolean;
+  interpreter: boolean;
+  exePaths: string[];
+  /** The script of an interpreter group (null = inline code or not an interpreter). */
+  scriptPath: string | null;
+  processCount: number;
+  workloadCount: number;
+  /** Up to 3 processes, distinct command lines first. */
+  representatives: ProcessFacts[];
+  /** Network namespaces of the representatives' workloads. */
+  netns: NetnsFacts[];
+  binary: BinaryFacts | null;
+  /** Weak evidence on the group's processes (deduplicated). */
+  weakEvidence: ReportEvidence[];
+  /** Rough "worth a look" score; 0 means nothing stands out. */
+  score: number;
+  reasons: string[];
+}
+
+export interface GroupInput {
+  processes: readonly ProcessFacts[];
+  weakEvidenceOf: (p: ProcessFacts) => ReportEvidence[];
+  binaries: ReadonlyMap<string, BinaryFacts>;
+  netns: readonly NetnsFacts[];
+  isAllowed: (category: string) => boolean;
+}
+
+const LOOPBACK = /^(127\.|::1$)/;
+const MAX_REPRESENTATIVES = 3;
+const MAX_EXE_PATHS = 6;
+const MAX_WEAK_EVIDENCE = 12;
+const MAX_NETNS = 6;
+
+const short = (text: string, length: number): string => createHash('sha256').update(text).digest('hex').slice(0, length);
+
+export function groupKeyOf(p: ProcessFacts): { key: string; interpreter: boolean; noHash: boolean } {
+  const interpreter = isInterpreter(p.exePath, p.argv);
+  if (p.exeSha256 === null) return { key: `nohash:${short(p.exePath ?? `comm:${p.comm}`, 16)}`, interpreter, noHash: true };
+  if (!interpreter) return { key: p.exeSha256, interpreter, noHash: false };
+  return { key: `${p.exeSha256}@${p.scriptPath === null ? 'inline' : short(p.scriptPath, 12)}`, interpreter, noHash: false };
+}
+
+/** Points for what a process does, without its weak evidence. */
+function behaviourScore(p: ProcessFacts): { score: number; reasons: string[] } {
+  const reasons: string[] = [];
+  let score = 0;
+  const add = (points: number, reason: string): void => {
+    score += points;
+    reasons.push(reason);
+  };
+  if (p.exeMemfd) add(3, 'runs from memfd');
+  if (p.exeDeleted) add(3, 'executable deleted');
+  const publicRemotes = p.remotes.filter((r) => !LOOPBACK.test(r.address));
+  if (publicRemotes.length > 0) add(2, `${publicRemotes.length} remote connection(s)`);
+  const exposed = p.listening.filter((l) => !LOOPBACK.test(l.address));
+  if (exposed.length > 0) add(1, `listening on ${exposed.map((l) => `${l.protocol}/${l.port}`).join(', ')}`);
+  if (p.cpuSeconds >= 3600) add(1, `${Math.round(p.cpuSeconds / 3600)} h CPU`);
+  return { score, reasons };
+}
+
+function binaryScore(binary: BinaryFacts | null): { score: number; reasons: string[] } {
+  if (!binary) return { score: 0, reasons: [] };
+  const reasons: string[] = [];
+  let score = 0;
+  if (binary.packer.upx) {
+    score += 2;
+    reasons.push('UPX packed');
+  }
+  if (binary.packer.maxSectionEntropy > 7.2) {
+    score += 1;
+    reasons.push('high-entropy code section');
+  }
+  return { score, reasons };
+}
+
+function pickRepresentatives(members: Array<{ p: ProcessFacts; score: number }>): ProcessFacts[] {
+  const sorted = [...members].sort((a, b) => b.score - a.score || b.p.cpuSeconds - a.p.cpuSeconds || a.p.workload.localeCompare(b.p.workload) || a.p.pid - b.p.pid);
+  const out: ProcessFacts[] = [];
+  const seen = new Set<string>();
+  for (const { p } of sorted) {
+    const line = p.argv.join(' ');
+    if (out.length < MAX_REPRESENTATIVES && !seen.has(line)) {
+      seen.add(line);
+      out.push(p);
+    }
+  }
+  for (const { p } of sorted) if (out.length < MAX_REPRESENTATIVES && !out.includes(p)) out.push(p);
+  return out;
+}
+
+export function buildGroups(input: GroupInput): UndecidedGroup[] {
+  const members = new Map<string, ProcessFacts[]>();
+  for (const p of input.processes) {
+    const { key } = groupKeyOf(p);
+    members.set(key, [...(members.get(key) ?? []), p]);
+  }
+  const groups: UndecidedGroup[] = [];
+  for (const [key, list] of members) {
+    const first = list[0] as ProcessFacts;
+    const { interpreter, noHash } = groupKeyOf(first);
+    const binary = first.exeSha256 === null ? null : (input.binaries.get(first.exeSha256) ?? null);
+    const scored = list.map((p) => ({ p, ...behaviourScore(p) }));
+    const best = scored.reduce((a, b) => (b.score > a.score ? b : a));
+    const weak = new Map<string, ReportEvidence>();
+    for (const p of list) for (const e of input.weakEvidenceOf(p)) weak.set(`${e.category}\0${e.producer}\0${e.detail}`, e);
+    const weakCategories = new Set([...weak.values()].map((e) => e.category).filter((c) => !input.isAllowed(c)));
+    const bin = binaryScore(binary);
+    const reasons = [...best.reasons, ...bin.reasons];
+    if (weakCategories.size > 0) reasons.unshift(`weak evidence: ${[...weakCategories].sort().join(', ')}`);
+    const representatives = pickRepresentatives(scored);
+    const workloads = new Set(representatives.map((p) => p.workload));
+    groups.push({
+      key,
+      sha256: first.exeSha256,
+      noHash,
+      interpreter,
+      exePaths: [...new Set(list.map((p) => p.exePath).filter((x): x is string => x !== null))].sort().slice(0, MAX_EXE_PATHS),
+      scriptPath: interpreter ? first.scriptPath : null,
+      processCount: list.length,
+      workloadCount: new Set(list.map((p) => p.workload)).size,
+      representatives,
+      netns: input.netns.filter((n) => workloads.has(n.workload)).slice(0, MAX_NETNS),
+      binary,
+      weakEvidence: [...weak.values()].slice(0, MAX_WEAK_EVIDENCE),
+      score: best.score + bin.score + 3 * weakCategories.size,
+      reasons,
+    });
+  }
+  return groups.sort((a, b) => b.score - a.score || b.processCount - a.processCount || a.key.localeCompare(b.key));
+}
