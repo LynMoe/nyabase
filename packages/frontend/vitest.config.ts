@@ -33,6 +33,7 @@ export default defineConfig({
             'src/components/performance/**/*.test.tsx',
             'src/components/ui/**/*.test.tsx',
             'src/components/container-scripts/**/*.test.tsx',
+            'src/components/inspection/**/*.test.tsx',
           ],
           exclude: ['dist/**'],
         },

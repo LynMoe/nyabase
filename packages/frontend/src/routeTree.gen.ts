@@ -22,6 +22,7 @@ import { Route as HttpProxyOpsIndexRouteImport } from './routes/http-proxy-ops/i
 import { Route as HttpProxyIndexRouteImport } from './routes/http-proxy/index'
 import { Route as ImagesIndexRouteImport } from './routes/images/index'
 import { Route as ImagesIdRouteImport } from './routes/images/$id'
+import { Route as InspectionIndexRouteImport } from './routes/inspection/index'
 import { Route as NetworkIndexRouteImport } from './routes/network/index'
 import { Route as OpsIndexRouteImport } from './routes/ops/index'
 import { Route as QuotaIndexRouteImport } from './routes/quota/index'
@@ -38,6 +39,12 @@ import { Route as UsersIndexRouteImport } from './routes/users/index'
 import { Route as UsersIdRouteImport } from './routes/users/$id'
 import { Route as VolumesIndexRouteImport } from './routes/volumes/index'
 import { Route as ContainersContainerIdUsageRouteImport } from './routes/containers/$containerId_.usage'
+import { Route as InspectionBinariesIndexRouteImport } from './routes/inspection/binaries/index'
+import { Route as InspectionBinariesSha256RouteImport } from './routes/inspection/binaries/$sha256'
+import { Route as InspectionFindingsIndexRouteImport } from './routes/inspection/findings/index'
+import { Route as InspectionFindingsFindingIdRouteImport } from './routes/inspection/findings/$findingId'
+import { Route as InspectionKnowledgeBaseIndexRouteImport } from './routes/inspection/knowledge-base/index'
+import { Route as InspectionSensorsIndexRouteImport } from './routes/inspection/sensors/index'
 import { Route as ManageContainersIndexRouteImport } from './routes/manage/containers/index'
 import { Route as ManageContainersContainerIdRouteImport } from './routes/manage/containers/$containerId'
 import { Route as ManageVolumesIndexRouteImport } from './routes/manage/volumes/index'
@@ -107,6 +114,11 @@ const ImagesIndexRoute = ImagesIndexRouteImport.update({
 const ImagesIdRoute = ImagesIdRouteImport.update({
   id: '/images/$id',
   path: '/images/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InspectionIndexRoute = InspectionIndexRouteImport.update({
+  id: '/inspection/',
+  path: '/inspection/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NetworkIndexRoute = NetworkIndexRouteImport.update({
@@ -190,6 +202,39 @@ const ContainersContainerIdUsageRoute =
     path: '/containers/$containerId/usage',
     getParentRoute: () => rootRouteImport,
   } as any)
+const InspectionBinariesIndexRoute = InspectionBinariesIndexRouteImport.update({
+  id: '/inspection/binaries/',
+  path: '/inspection/binaries/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InspectionBinariesSha256Route =
+  InspectionBinariesSha256RouteImport.update({
+    id: '/inspection/binaries/$sha256',
+    path: '/inspection/binaries/$sha256',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const InspectionFindingsIndexRoute = InspectionFindingsIndexRouteImport.update({
+  id: '/inspection/findings/',
+  path: '/inspection/findings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InspectionFindingsFindingIdRoute =
+  InspectionFindingsFindingIdRouteImport.update({
+    id: '/inspection/findings/$findingId',
+    path: '/inspection/findings/$findingId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const InspectionKnowledgeBaseIndexRoute =
+  InspectionKnowledgeBaseIndexRouteImport.update({
+    id: '/inspection/knowledge-base/',
+    path: '/inspection/knowledge-base/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const InspectionSensorsIndexRoute = InspectionSensorsIndexRouteImport.update({
+  id: '/inspection/sensors/',
+  path: '/inspection/sensors/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ManageContainersIndexRoute = ManageContainersIndexRouteImport.update({
   id: '/manage/containers/',
   path: '/manage/containers/',
@@ -231,6 +276,7 @@ export interface FileRoutesByFullPath {
   '/http-proxy-ops/': typeof HttpProxyOpsIndexRoute
   '/http-proxy/': typeof HttpProxyIndexRoute
   '/images/': typeof ImagesIndexRoute
+  '/inspection/': typeof InspectionIndexRoute
   '/network/': typeof NetworkIndexRoute
   '/ops/': typeof OpsIndexRoute
   '/quota/': typeof QuotaIndexRoute
@@ -243,7 +289,13 @@ export interface FileRoutesByFullPath {
   '/users/': typeof UsersIndexRoute
   '/volumes/': typeof VolumesIndexRoute
   '/containers/$containerId/usage': typeof ContainersContainerIdUsageRoute
+  '/inspection/binaries/$sha256': typeof InspectionBinariesSha256Route
+  '/inspection/findings/$findingId': typeof InspectionFindingsFindingIdRoute
   '/manage/containers/$containerId': typeof ManageContainersContainerIdRoute
+  '/inspection/binaries/': typeof InspectionBinariesIndexRoute
+  '/inspection/findings/': typeof InspectionFindingsIndexRoute
+  '/inspection/knowledge-base/': typeof InspectionKnowledgeBaseIndexRoute
+  '/inspection/sensors/': typeof InspectionSensorsIndexRoute
   '/manage/containers/': typeof ManageContainersIndexRoute
   '/manage/volumes/': typeof ManageVolumesIndexRoute
   '/manage/containers/$containerId/usage': typeof ManageContainersContainerIdUsageRoute
@@ -266,6 +318,7 @@ export interface FileRoutesByTo {
   '/http-proxy-ops': typeof HttpProxyOpsIndexRoute
   '/http-proxy': typeof HttpProxyIndexRoute
   '/images': typeof ImagesIndexRoute
+  '/inspection': typeof InspectionIndexRoute
   '/network': typeof NetworkIndexRoute
   '/ops': typeof OpsIndexRoute
   '/quota': typeof QuotaIndexRoute
@@ -278,7 +331,13 @@ export interface FileRoutesByTo {
   '/users': typeof UsersIndexRoute
   '/volumes': typeof VolumesIndexRoute
   '/containers/$containerId/usage': typeof ContainersContainerIdUsageRoute
+  '/inspection/binaries/$sha256': typeof InspectionBinariesSha256Route
+  '/inspection/findings/$findingId': typeof InspectionFindingsFindingIdRoute
   '/manage/containers/$containerId': typeof ManageContainersContainerIdRoute
+  '/inspection/binaries': typeof InspectionBinariesIndexRoute
+  '/inspection/findings': typeof InspectionFindingsIndexRoute
+  '/inspection/knowledge-base': typeof InspectionKnowledgeBaseIndexRoute
+  '/inspection/sensors': typeof InspectionSensorsIndexRoute
   '/manage/containers': typeof ManageContainersIndexRoute
   '/manage/volumes': typeof ManageVolumesIndexRoute
   '/manage/containers/$containerId/usage': typeof ManageContainersContainerIdUsageRoute
@@ -302,6 +361,7 @@ export interface FileRoutesById {
   '/http-proxy-ops/': typeof HttpProxyOpsIndexRoute
   '/http-proxy/': typeof HttpProxyIndexRoute
   '/images/': typeof ImagesIndexRoute
+  '/inspection/': typeof InspectionIndexRoute
   '/network/': typeof NetworkIndexRoute
   '/ops/': typeof OpsIndexRoute
   '/quota/': typeof QuotaIndexRoute
@@ -314,7 +374,13 @@ export interface FileRoutesById {
   '/users/': typeof UsersIndexRoute
   '/volumes/': typeof VolumesIndexRoute
   '/containers/$containerId_/usage': typeof ContainersContainerIdUsageRoute
+  '/inspection/binaries/$sha256': typeof InspectionBinariesSha256Route
+  '/inspection/findings/$findingId': typeof InspectionFindingsFindingIdRoute
   '/manage/containers/$containerId': typeof ManageContainersContainerIdRoute
+  '/inspection/binaries/': typeof InspectionBinariesIndexRoute
+  '/inspection/findings/': typeof InspectionFindingsIndexRoute
+  '/inspection/knowledge-base/': typeof InspectionKnowledgeBaseIndexRoute
+  '/inspection/sensors/': typeof InspectionSensorsIndexRoute
   '/manage/containers/': typeof ManageContainersIndexRoute
   '/manage/volumes/': typeof ManageVolumesIndexRoute
   '/manage/containers/$containerId_/usage': typeof ManageContainersContainerIdUsageRoute
@@ -339,6 +405,7 @@ export interface FileRouteTypes {
     | '/http-proxy-ops/'
     | '/http-proxy/'
     | '/images/'
+    | '/inspection/'
     | '/network/'
     | '/ops/'
     | '/quota/'
@@ -351,7 +418,13 @@ export interface FileRouteTypes {
     | '/users/'
     | '/volumes/'
     | '/containers/$containerId/usage'
+    | '/inspection/binaries/$sha256'
+    | '/inspection/findings/$findingId'
     | '/manage/containers/$containerId'
+    | '/inspection/binaries/'
+    | '/inspection/findings/'
+    | '/inspection/knowledge-base/'
+    | '/inspection/sensors/'
     | '/manage/containers/'
     | '/manage/volumes/'
     | '/manage/containers/$containerId/usage'
@@ -374,6 +447,7 @@ export interface FileRouteTypes {
     | '/http-proxy-ops'
     | '/http-proxy'
     | '/images'
+    | '/inspection'
     | '/network'
     | '/ops'
     | '/quota'
@@ -386,7 +460,13 @@ export interface FileRouteTypes {
     | '/users'
     | '/volumes'
     | '/containers/$containerId/usage'
+    | '/inspection/binaries/$sha256'
+    | '/inspection/findings/$findingId'
     | '/manage/containers/$containerId'
+    | '/inspection/binaries'
+    | '/inspection/findings'
+    | '/inspection/knowledge-base'
+    | '/inspection/sensors'
     | '/manage/containers'
     | '/manage/volumes'
     | '/manage/containers/$containerId/usage'
@@ -409,6 +489,7 @@ export interface FileRouteTypes {
     | '/http-proxy-ops/'
     | '/http-proxy/'
     | '/images/'
+    | '/inspection/'
     | '/network/'
     | '/ops/'
     | '/quota/'
@@ -421,7 +502,13 @@ export interface FileRouteTypes {
     | '/users/'
     | '/volumes/'
     | '/containers/$containerId_/usage'
+    | '/inspection/binaries/$sha256'
+    | '/inspection/findings/$findingId'
     | '/manage/containers/$containerId'
+    | '/inspection/binaries/'
+    | '/inspection/findings/'
+    | '/inspection/knowledge-base/'
+    | '/inspection/sensors/'
     | '/manage/containers/'
     | '/manage/volumes/'
     | '/manage/containers/$containerId_/usage'
@@ -445,6 +532,7 @@ export interface RootRouteChildren {
   HttpProxyOpsIndexRoute: typeof HttpProxyOpsIndexRoute
   HttpProxyIndexRoute: typeof HttpProxyIndexRoute
   ImagesIndexRoute: typeof ImagesIndexRoute
+  InspectionIndexRoute: typeof InspectionIndexRoute
   NetworkIndexRoute: typeof NetworkIndexRoute
   OpsIndexRoute: typeof OpsIndexRoute
   QuotaIndexRoute: typeof QuotaIndexRoute
@@ -457,7 +545,13 @@ export interface RootRouteChildren {
   UsersIndexRoute: typeof UsersIndexRoute
   VolumesIndexRoute: typeof VolumesIndexRoute
   ContainersContainerIdUsageRoute: typeof ContainersContainerIdUsageRoute
+  InspectionBinariesSha256Route: typeof InspectionBinariesSha256Route
+  InspectionFindingsFindingIdRoute: typeof InspectionFindingsFindingIdRoute
   ManageContainersContainerIdRoute: typeof ManageContainersContainerIdRoute
+  InspectionBinariesIndexRoute: typeof InspectionBinariesIndexRoute
+  InspectionFindingsIndexRoute: typeof InspectionFindingsIndexRoute
+  InspectionKnowledgeBaseIndexRoute: typeof InspectionKnowledgeBaseIndexRoute
+  InspectionSensorsIndexRoute: typeof InspectionSensorsIndexRoute
   ManageContainersIndexRoute: typeof ManageContainersIndexRoute
   ManageVolumesIndexRoute: typeof ManageVolumesIndexRoute
   ManageContainersContainerIdUsageRoute: typeof ManageContainersContainerIdUsageRoute
@@ -554,6 +648,13 @@ declare module '@tanstack/react-router' {
       path: '/images/$id'
       fullPath: '/images/$id'
       preLoaderRoute: typeof ImagesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/': {
+      id: '/inspection/'
+      path: '/inspection'
+      fullPath: '/inspection/'
+      preLoaderRoute: typeof InspectionIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/network/': {
@@ -668,6 +769,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContainersContainerIdUsageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/inspection/binaries/': {
+      id: '/inspection/binaries/'
+      path: '/inspection/binaries'
+      fullPath: '/inspection/binaries/'
+      preLoaderRoute: typeof InspectionBinariesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/binaries/$sha256': {
+      id: '/inspection/binaries/$sha256'
+      path: '/inspection/binaries/$sha256'
+      fullPath: '/inspection/binaries/$sha256'
+      preLoaderRoute: typeof InspectionBinariesSha256RouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/findings/': {
+      id: '/inspection/findings/'
+      path: '/inspection/findings'
+      fullPath: '/inspection/findings/'
+      preLoaderRoute: typeof InspectionFindingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/findings/$findingId': {
+      id: '/inspection/findings/$findingId'
+      path: '/inspection/findings/$findingId'
+      fullPath: '/inspection/findings/$findingId'
+      preLoaderRoute: typeof InspectionFindingsFindingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/knowledge-base/': {
+      id: '/inspection/knowledge-base/'
+      path: '/inspection/knowledge-base'
+      fullPath: '/inspection/knowledge-base/'
+      preLoaderRoute: typeof InspectionKnowledgeBaseIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inspection/sensors/': {
+      id: '/inspection/sensors/'
+      path: '/inspection/sensors'
+      fullPath: '/inspection/sensors/'
+      preLoaderRoute: typeof InspectionSensorsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/manage/containers/': {
       id: '/manage/containers/'
       path: '/manage/containers'
@@ -717,6 +860,7 @@ const rootRouteChildren: RootRouteChildren = {
   HttpProxyOpsIndexRoute: HttpProxyOpsIndexRoute,
   HttpProxyIndexRoute: HttpProxyIndexRoute,
   ImagesIndexRoute: ImagesIndexRoute,
+  InspectionIndexRoute: InspectionIndexRoute,
   NetworkIndexRoute: NetworkIndexRoute,
   OpsIndexRoute: OpsIndexRoute,
   QuotaIndexRoute: QuotaIndexRoute,
@@ -729,7 +873,13 @@ const rootRouteChildren: RootRouteChildren = {
   UsersIndexRoute: UsersIndexRoute,
   VolumesIndexRoute: VolumesIndexRoute,
   ContainersContainerIdUsageRoute: ContainersContainerIdUsageRoute,
+  InspectionBinariesSha256Route: InspectionBinariesSha256Route,
+  InspectionFindingsFindingIdRoute: InspectionFindingsFindingIdRoute,
   ManageContainersContainerIdRoute: ManageContainersContainerIdRoute,
+  InspectionBinariesIndexRoute: InspectionBinariesIndexRoute,
+  InspectionFindingsIndexRoute: InspectionFindingsIndexRoute,
+  InspectionKnowledgeBaseIndexRoute: InspectionKnowledgeBaseIndexRoute,
+  InspectionSensorsIndexRoute: InspectionSensorsIndexRoute,
   ManageContainersIndexRoute: ManageContainersIndexRoute,
   ManageVolumesIndexRoute: ManageVolumesIndexRoute,
   ManageContainersContainerIdUsageRoute: ManageContainersContainerIdUsageRoute,
