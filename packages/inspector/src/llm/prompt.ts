@@ -36,6 +36,10 @@ ${renderTaxonomy(kb)}
 - trusted.interpreter 为 true 时，二进制只是解释器 / shell / 运行时，本身说明不了什么，要看脚本路径、命令行和网络行为。
 
 ## 判断准则
+- 只判断 subject 本身（这个二进制 / 脚本及运行它的进程）。网卡、netns 的连接数等是整个容器的事实，不能单凭它们给 subject 定性：
+  只有 subject 自己的进程持有相关 socket、监听相关端口，或二进制本身的事实指向它时，才能把它们算到 subject 头上。
+  trusted.alreadyDecidedInWorkload 列出同一容器里已经由规则确定的违规发现（例如 tailscale0 网卡已归因到 tailscaled），它们解释了这些容器级事实，不要再归到本 subject。
+- 认出了具体软件（family）时，category 取知识库里该 family 所属的类别（可用 kb_search 查），不要因为“看不出运行模式”而改答 unknown。
 - 宁可答 "unknown"，也不要猜。证据不足、互相矛盾、或只凭名字时用 "unknown"，并在 nextProbes 里写下希望继续做的探测（如 "memory scan"、"capture"）。
 - “允许”类别是合法的（开发工具、训练监控、包镜像下载等），不要因为它联网或监听端口就判为违规。
 - 只有证据达到类别的“判定所需证据”时才给违规类别；本地回环监听的推理服务（ollama、vllm 等）通常是 benign。

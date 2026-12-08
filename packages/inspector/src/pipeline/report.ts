@@ -114,6 +114,16 @@ export function buildReport(input: {
     binaries: extraction.binaries,
     netns: extraction.netns,
     isAllowed: (category) => loaded.categories.get(category)?.allowed ?? false,
+    decidedOf: (workload) => (findingsByWorkload.get(workload) ?? [])
+      .filter((f) => !f.allowed && GRADE_ORDER[f.grade] >= GRADE_ORDER[EvidenceGrade.Strong])
+      .map((f) => ({
+        workload,
+        subjectKind: f.subject.kind,
+        subjectLabel: f.subject.label,
+        category: f.category,
+        family: f.family,
+        grade: f.grade,
+      })),
   });
 
   const processesOf = new Map<string, number>();

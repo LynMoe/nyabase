@@ -44,6 +44,22 @@ export interface UndecidedGroup {
   /** Rough "worth a look" score; 0 means nothing stands out. */
   score: number;
   reasons: string[];
+  /**
+   * Prohibited findings already decided (strong or definite) in the representatives'
+   * workloads, about other subjects. They explain workload-level facts (an interface,
+   * a remote) so the model does not pin them on this group.
+   */
+  decidedInWorkloads: DecidedNote[];
+}
+
+export interface DecidedNote {
+  workload: string;
+  subjectKind: string;
+  /** Contains user-controlled names (comm); untrusted. */
+  subjectLabel: string;
+  category: string;
+  family: string | null;
+  grade: string;
 }
 
 export interface GroupInput {
@@ -52,10 +68,13 @@ export interface GroupInput {
   binaries: ReadonlyMap<string, BinaryFacts>;
   netns: readonly NetnsFacts[];
   isAllowed: (category: string) => boolean;
+  /** Decided prohibited findings per workload (see UndecidedGroup.decidedInWorkloads). */
+  decidedOf?: (workload: string) => readonly DecidedNote[];
 }
 
 const LOOPBACK = /^(127\.|::1$)/;
 const MAX_REPRESENTATIVES = 3;
+const MAX_DECIDED_NOTES = 10;
 const MAX_EXE_PATHS = 6;
 const MAX_WEAK_EVIDENCE = 12;
 const MAX_NETNS = 6;
@@ -153,6 +172,7 @@ export function buildGroups(input: GroupInput): UndecidedGroup[] {
       weakEvidence: [...weak.values()].slice(0, MAX_WEAK_EVIDENCE),
       score: best.score + bin.score + 3 * weakCategories.size,
       reasons,
+      decidedInWorkloads: [...workloads].flatMap((w) => input.decidedOf?.(w) ?? []).slice(0, MAX_DECIDED_NOTES),
     });
   }
   return groups.sort((a, b) => b.score - a.score || b.processCount - a.processCount || a.key.localeCompare(b.key));

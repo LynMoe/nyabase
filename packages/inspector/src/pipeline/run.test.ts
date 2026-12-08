@@ -88,6 +88,14 @@ describe('analyze end to end', () => {
     expect(report.counts.undecidedProcesses).toBeGreaterThanOrEqual(report.counts.undecided);
     for (const g of report.undecided) expect(g.representatives.length).toBeLessThanOrEqual(3);
   });
+  it('tells undecided groups which prohibited findings already explain their workload', () => {
+    const inA = report.undecided.filter((g) => g.representatives.some((p) => p.workload === A));
+    expect(inA.length).toBeGreaterThan(0);
+    for (const g of inA) {
+      expect(g.decidedInWorkloads).toContainEqual(expect.objectContaining({ subjectKind: 'netns', category: 'mesh_vpn', family: 'tailscale' }));
+      expect(g.decidedInWorkloads.every((d) => d.category !== 'devtools')).toBe(true);
+    }
+  });
   it('produces a stable report', () => {
     expect(report.counts.workloads).toBe(3);
     expect(report.counts.findings.definite).toBeGreaterThanOrEqual(2);

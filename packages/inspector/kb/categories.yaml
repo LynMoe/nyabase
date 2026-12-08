@@ -51,7 +51,7 @@
   allowed: false
   grey: false
   defaultDisposition: restrict
-  description: 内网穿透/反向隧道：容器内运行客户端，把内部服务（SSH、HTTP、数据库、远程桌面）经公网中继或自建服务端暴露给外部访问者，例如 frp（frpc/frps）、ngrok、cloudflared tunnel、chisel、rathole、nps/npc、bore、localtonet。特征：客户端向外建立长连接，由服务端把外部入站连接转发进来；服务端（如 frps）则监听端口等待客户端并接受外部访问。与代理客户端的区别：方向相反，它让外部访问进来，而不是让本机流量出去。
+  description: 内网穿透/反向隧道：容器内运行客户端，把内部服务（SSH、HTTP、数据库、远程桌面）经公网中继或自建服务端暴露给外部访问者，例如 frp（frpc/frps）、ngrok、cloudflared tunnel、chisel、rathole、nps/npc、bore、localtonet。特征：客户端向外建立长连接，由服务端把外部入站连接转发进来；服务端（如 frps）则监听端口等待客户端并接受外部访问。与代理客户端的区别：方向相反，它让外部访问进来，而不是让本机流量出去。用 ssh -L 把远端服务映射到本机来访问（例如在容器里看远端的 tensorboard）是访问外部，不属于此类；ssh -R 才是把本机服务暴露出去。
   evidenceNeeded: 穿透工具的进程名加配置/子命令参数、Go buildinfo 或 YARA 静态特征，或到其中继域名的连接。
   userNotice: 检测到内网穿透工具。禁止把容器内服务经第三方中继暴露到公网，相关进程可能被限制。
 - id: proxy_client
@@ -67,7 +67,7 @@
   allowed: false
   grey: false
   defaultDisposition: stop
-  description: 为他人提供代理、端口转发中转、反向代理或 API 转售的服务端：代理服务端（ssserver、hysteria server、3proxy、tinyproxy）、gost 中转、one-api/new-api 这类把上游大模型额度转售的 API 网关。特征：对外监听，有多个不同来源的入站连接，再转发到其他地址；或网关把请求转发到商业 API 并计费。
+  description: 为他人提供代理、端口转发中转、反向代理或 API 转售的服务端：代理服务端（ssserver、hysteria server、3proxy、tinyproxy）、gost 中转、one-api/new-api 这类把上游大模型额度转售的 API 网关。特征：对外监听，有多个不同来源的入站连接，再转发到其他地址；或网关把请求转发到商业 API 并计费。只监听回环地址（127.0.0.1、::1）、只供本人在本容器内使用的网关或代理（例如本地 litellm、ollama、vllm、给自己的编码代理用的 API 网关）不属于此类：没有为他人提供服务。
   evidenceNeeded: 服务端进程名或子命令（server、relay）、Go buildinfo（one-api、new-api、gost），并且对外监听、有多个外部来源连接。
   userNotice: 检测到代理/中转/API 转售服务。禁止在容器内向他人提供此类服务，相关进程将被停止。
 - id: mining

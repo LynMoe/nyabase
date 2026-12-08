@@ -81,6 +81,7 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     netnsInboundPeers: group.netns.reduce((max, n) => Math.max(max, n.inboundPeers), 0),
     netnsEstablished: group.netns.reduce((sum, n) => sum + n.establishedCount, 0),
     evidence: group.weakEvidence.map((e) => ({ category: e.category, grade: e.grade, source: e.source, producer: e.producer, detail: clip(e.detail, 200) })),
+    alreadyDecidedInWorkload: group.decidedInWorkloads.map((d) => ({ subjectKind: d.subjectKind, category: d.category, family: d.family, grade: d.grade })),
   };
   if (binary) trusted.binary = binarySummary(binary);
   const untrusted: Record<string, unknown> = {
@@ -89,6 +90,7 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     representatives: reps.map(representative),
     libraries: clipAll([...new Set(reps.flatMap((p) => p.libraries))], 40),
     extraInterfaces: clipAll(extraInterfaces, 10),
+    alreadyDecidedSubjects: clipAll(group.decidedInWorkloads.map((d) => d.subjectLabel), 10),
   };
   if (binary) {
     untrusted.binaryMagic = clip(binary.magic);
