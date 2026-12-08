@@ -4,6 +4,7 @@
 // and the root disk really lives on the chosen Incus pool.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import {
   FailureCode,
   RootPlacement,
@@ -52,15 +53,14 @@ describe('root placement across system pools', { skip }, () => {
     second = await pool(server().dataPoolId!);
     assert.ok(main.systemDisk, 'the run starts with the main pool as the one system pool');
     assert.equal(second.systemDisk, null);
-    // Back to single placement on the main pool, whatever a failed test left behind.
+    // Back to single placement on the main pool with its default parameters, whatever a failed
+    // test left behind: a leftover high-water mark would refuse every later scenario's containers.
     h.defer('restore root placement', async () => {
       if ((await serverDto()).rootPlacement === RootPlacement.Random) {
         if ((await pool(second.id)).systemDisk) await patchPool(second.id, { systemDisk: null });
-        if (!(await pool(main.id)).systemDisk) await patchPool(main.id, { systemDisk: ON });
-        await patchServer({ rootPlacement: RootPlacement.Single });
-      } else if (!(await pool(main.id)).systemDisk) {
-        await patchPool(main.id, { systemDisk: ON });
       }
+      if (!isDeepStrictEqual((await pool(main.id)).systemDisk, ON)) await patchPool(main.id, { systemDisk: ON });
+      if ((await serverDto()).rootPlacement === RootPlacement.Random) await patchServer({ rootPlacement: RootPlacement.Single });
     });
     user = await h.newUser('placement');
     await h.grantServer(user, server());
