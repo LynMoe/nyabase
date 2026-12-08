@@ -19,6 +19,9 @@ cd tools && cargo run -q -p nyabase-sensor -- snapshot --proc sensor/tests/fixtu
 ```
 nyabase-sensor snapshot [--proc DIR] [--cgroup-filter REGEX]... [--hash-max-bytes N] [--clock-ticks N]
 nyabase-sensor fetch    [--proc DIR] [--max-bytes N]   # JSON array of artifact requests on stdin, tar on stdout
+nyabase-sensor enroll   --inspector URL --token T --credential-file F [--ca FILE]
+nyabase-sensor run      --inspector URL --credential-file F [--ca FILE] [--interval SECONDS] [--outbox-max N]
+                        [--proc DIR] [--cgroup-filter REGEX]... [--hash-max-bytes N]
 ```
 
 - `snapshot` prints one `InspectionSnapshot` JSON document. Without `--cgroup-filter` it keeps processes whose
@@ -31,6 +34,54 @@ nyabase-sensor fetch    [--proc DIR] [--max-bytes N]   # JSON array of artifact 
   Problems are listed in the final entry `errors.json` (always present, `[]` when clean).
 - `--proc` points at another proc tree (tests use `tests/fixtures/proc`); `--clock-ticks` overrides
   `sysconf(_SC_CLK_TCK)` for fixtures.
+
+## Online mode (`enroll` / `run`)
+
+Contract: `packages/common/src/protocol/inspection-sensor.ts`. The sensor only connects out (HTTPS; `http://` is
+accepted only for 127.0.0.1 / ::1, e.g. an ssh tunnel); the inspector never connects to a host.
+
+- `enroll` POSTs `/api/sensor/enroll` once with the admin's one-time token (`nyie.…`, 24 h), hostname, boot id and
+  version, and writes the returned credential (`nyis.…`) atomically to `--credential-file` with mode 0600 (a missing
+  parent directory is created 0700). `--ca FILE` is a PEM CA for the inspector's certificate; it replaces the built-in
+  web roots. Proxy environment variables are ignored.
+- `run` takes a snapshot every interval and sends it as a `SensorReport` (`POST /api/sensor/report`, gzip body, bearer
+  credential). Threads:
+  1. **snapshot** pushes serialized snapshots into a bounded outbox (`--outbox-max`, default 8; the oldest is dropped and
+     counted in `dropped` when full) and never waits for the network;
+  2. **sender** sends the outbox oldest-first. `runId` is random per start, `seq` counts from 1 per report (heartbeats
+     included). A failed report is retried unchanged (same seq) with backoff 1 s doubling to 60 s plus jitter; 401/403
+     (credential possibly revoked) is logged loudly and retried every 5 minutes; other 4xx drops that report. With nothing
+     to send for 2x the interval it sends a heartbeat (snapshot null) so pending requests still arrive. The response's
+     `nextReportInSeconds` becomes the new interval, clamped to 10..3600 s (`--interval` is the initial value, default 60);
+  3. **artifacts** serves `artifact.fetch` requests one at a time, so a large upload never delays reports: the same code
+     as `fetch` streams the tar (via a pipe, one executable in memory at a time, at most 768 MiB) into
+     `PUT /api/sensor/artifacts/<id>`. Unknown request kinds are ignored.
+- Logs go to stderr, one line per event; credentials, tokens and process arguments are never logged. Transient errors
+  never end the process; it exits non-zero only on bad flags, an unreadable credential file, or a stopped thread.
+- Test/CI helpers: `--min-interval N` (hidden; lowers the interval clamp below the contract's 10 s) and the integration
+  test's `NYABASE_SENSOR_CAPTURE_REPORT=<path>`, which writes the first captured report; the vitest fixture
+  `packages/inspector/src/__fixtures__/sensor-report.json` comes from there:
+
+```bash
+cd tools && NYABASE_SENSOR_CAPTURE_REPORT=$PWD/../packages/inspector/src/__fixtures__/sensor-report.json \
+  cargo test -p nyabase-sensor --test daemon reports_carry
+```
+
+### systemd install
+
+```bash
+sudo tools/sensor/deploy/install.sh --inspector https://inspector.example --token nyie.… [--ca ca.pem] [--binary ./nyabase-sensor]
+```
+
+`deploy/install.sh` (root only, idempotent) copies the static binary to `/usr/local/bin`, creates the
+`nyabase-sensor` system user, enrolls as that user (only when there is no credential yet, or with `--reenroll`), and
+enables `deploy/nyabase-sensor.service`: ambient/bounding capabilities `CAP_SYS_PTRACE CAP_DAC_READ_SEARCH` only,
+`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`,
+`CPUQuota=50%`, `MemoryMax=512M`, `TasksMax=32`, `Nice=10`, idle IO. Do not add `ProtectProc=` / `ProcSubset=`: they hide
+other processes. Checked: the same hardening properties on a transient unit (`systemd-run`, non-root, the two
+capabilities) produced the same snapshot as root (same processes, same hashed executables, same sockets), so
+`ProtectHome=yes` and friends do not hide `/proc/<pid>/exe` targets. The binary can be taken from the image:
+`docker create --name s nyabase-sensor:dev x; docker cp s:/nyabase-sensor .; docker rm s`.
 
 ## What it reads
 
@@ -50,7 +101,8 @@ per process, 8192 fds per process, 500 errors, 256 MiB per hashed file (`--hash-
 
 ## What it never does
 
-Write any file (output goes to stdout only), send a signal, `setns` into a namespace, execute anything, read
+Write any file (offline commands print to stdout only; `enroll` writes its own credential file, at enroll time,
+and nothing else; it never writes anything of a workload), send a signal, `setns` into a namespace, execute anything, read
 `/proc/<pid>/environ`, or resolve a path inside a container root (`/proc/<pid>/root/...` is never touched:
 absolute symlinks there would resolve against the host). Processes that vanish while being read are skipped
 silently; other failures go to `errors[]`.
@@ -58,33 +110,42 @@ silently; other failures go to `errors[]`.
 ## Running it in Docker
 
 ```bash
-docker build -f tools/sensor/Dockerfile -t nyabase-sensor:dev tools   # static musl binary, FROM scratch (~2 MB)
+docker build -f tools/sensor/Dockerfile -t nyabase-sensor:dev tools   # static musl binary, FROM scratch (~1.6 MB)
 
-docker run --rm \
-  --pid=host --cgroupns=host --network=none --read-only \
+# offline snapshot (no network)
+docker run --rm --pid=host --cgroupns=host --network=none --read-only \
   --cap-drop=ALL --cap-add=SYS_PTRACE --cap-add=DAC_READ_SEARCH \
-  --security-opt=no-new-privileges \
-  --cpus=1 --memory=1g --pids-limit=64 \
-  nyabase-sensor:dev snapshot
+  --security-opt=no-new-privileges --security-opt=apparmor=unconfined \
+  --cpus=1 --memory=1g --pids-limit=64 nyabase-sensor:dev snapshot
+
+# online: enroll once, then run (a volume holds the credential; the network is needed now)
+docker volume create nyabase-sensor-state
+docker run --rm -v nyabase-sensor-state:/state --read-only nyabase-sensor:dev \
+  enroll --inspector https://inspector.example --token nyie.… --credential-file /state/credential
+docker run -d --name nyabase-sensor --restart=always \
+  --pid=host --cgroupns=host --read-only -v nyabase-sensor-state:/state \
+  --cap-drop=ALL --cap-add=SYS_PTRACE --cap-add=DAC_READ_SEARCH \
+  --security-opt=no-new-privileges --security-opt=apparmor=unconfined \
+  --cpus=0.5 --memory=512m --pids-limit=64 \
+  nyabase-sensor:dev run --inspector https://inspector.example --credential-file /state/credential
 ```
+
+(`--ca` needs the PEM mounted into the container.)
 
 | flag | why |
 | --- | --- |
 | `--pid=host` | see the host's `/proc` (all container processes) |
 | `--cgroupns=host` | `/proc/<pid>/cgroup` shows full host paths, which the container-cgroup patterns are anchored on |
-| `--network=none` | the sensor needs no network; it reads other namespaces' tables through `/proc/<pid>/net` |
-| `--read-only` | it never writes; stdout only |
+| `--network=none` | offline `snapshot` / `fetch` need no network; `run` and `enroll` do (default bridge is enough) |
+| `--read-only` | the sensor writes nothing but its credential, and that goes to the volume at enroll time |
 | `--cap-drop=ALL` | start from nothing |
 | `--cap-add=SYS_PTRACE` | `/proc/<pid>/{exe,maps,fd}` of processes with other uids (isolated idmaps shift container root to a high host uid) need `PTRACE_MODE_READ_FSCREDS`, which root only has with CAP_SYS_PTRACE. Without it every exe and maps read fails. |
 | `--cap-add=DAC_READ_SEARCH` | `/proc/<pid>/fd` directories are mode 0500 owned by the process uid; listing them for socket attribution needs it (measured: without it a few fd listings fail, sockets lose their pids) |
 | `--security-opt=no-new-privileges` | nothing it runs may gain privileges |
+| `--security-opt=apparmor=unconfined` | **required on Incus hosts**: there the Incus container profile denies `/proc/<pid>/exe` reads from docker-default's confinement, so every executable hash fails. Plain systemd services run unconfined anyway, which is why the systemd install needs nothing like it. On hosts without such a profile docker-default was sufficient (identical results measured on a plain Debian host). |
 | `--cpus --memory --pids-limit` | bound a misbehaving sensor |
 
 `fetch` takes the same flags plus `-i` (stdin) and writes the tar to stdout.
-
-AppArmor: on this Debian host Docker's default `docker-default` profile was sufficient (identical results with and
-without `--security-opt=apparmor=unconfined`), so `unconfined` is not required here. A host with a stricter
-profile that denies `ptrace read` on unconfined peers or `/proc/*/exe` reads would need it (or a tailored profile).
 
 The sensor does not need to run as root inside the container beyond holding those capabilities; it must still run
 as uid 0 (or have the capabilities in its effective set) to read other users' `/proc` entries.

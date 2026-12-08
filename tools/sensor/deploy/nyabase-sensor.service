@@ -1,0 +1,52 @@
+[Unit]
+Description=nyabase-sensor (read-only host sensor for the container inspector)
+Documentation=https://github.com/nyabase/nyabase/blob/main/tools/sensor/README.md
+After=network-online.target
+Wants=network-online.target
+# Enrollment (install.sh) writes the credential once; without it the sensor exits with an error.
+ConditionPathExists=/var/lib/nyabase-sensor/credential
+
+[Service]
+Type=simple
+User=nyabase-sensor
+Group=nyabase-sensor
+# NYABASE_SENSOR_INSPECTOR=https://… and optionally NYABASE_SENSOR_EXTRA="--ca /etc/nyabase-sensor/ca.pem"
+EnvironmentFile=/etc/nyabase-sensor/env
+ExecStart=/usr/local/bin/nyabase-sensor run --inspector ${NYABASE_SENSOR_INSPECTOR} --credential-file /var/lib/nyabase-sensor/credential $NYABASE_SENSOR_EXTRA
+Restart=always
+RestartSec=10
+
+# Only what reading other users' /proc entries needs: ptrace-read for exe/maps/fd links, and
+# search on the 0500 fd directories. It cannot signal, trace-attach or write anything of a workload.
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+
+# The sensor writes nothing but its credential at enroll time (done by install.sh, not by this unit).
+ProtectSystem=strict
+StateDirectory=nyabase-sensor
+StateDirectoryMode=0700
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Do NOT set ProtectProc= / ProcSubset=: they would hide the other processes' /proc entries.
+
+CPUQuota=50%
+MemoryMax=512M
+TasksMax=32
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
