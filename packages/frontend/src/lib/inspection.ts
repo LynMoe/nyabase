@@ -1,4 +1,5 @@
 import type {
+  InspectionBinaryStateFilter,
   InspectionDisposition,
   InspectionEvidenceSource,
   InspectionGrade,
@@ -6,6 +7,7 @@ import type {
   InspectionSensorDto,
   InspectionVerdictDto,
 } from '@nyabase/common';
+import { INSPECTOR_TIMEOUT_CODE, INSPECTOR_UNAVAILABLE_CODE } from '@nyabase/common';
 import { ApiError } from './api-error.js';
 
 /** The Backend forwards everything under this prefix to the inspector. */
@@ -80,8 +82,8 @@ export const BINARY_STATES = [
   { value: 'undecided', label: '待裁决' },
   { value: 'decided', label: '已裁决' },
   { value: 'all', label: '全部' },
-] as const;
-export type BinaryStateFilter = (typeof BINARY_STATES)[number]['value'];
+] as const satisfies readonly { value: InspectionBinaryStateFilter; label: string }[];
+export type BinaryStateFilter = InspectionBinaryStateFilter;
 
 /** Filters a link into the findings list can preset. */
 export function parseFindingsSearch(search: Record<string, unknown>): { grade?: InspectionGrade; category?: string } {
@@ -93,7 +95,7 @@ export function parseFindingsSearch(search: Record<string, unknown>): { grade?: 
 /** 503 INSPECTOR_UNAVAILABLE / 504 INSPECTOR_TIMEOUT: the Backend has no live inspector link. */
 export function isInspectorUnavailable(error: unknown): boolean {
   return error instanceof ApiError
-    && (error.code === 'INSPECTOR_UNAVAILABLE' || error.code === 'INSPECTOR_TIMEOUT');
+    && (error.code === INSPECTOR_UNAVAILABLE_CODE || error.code === INSPECTOR_TIMEOUT_CODE);
 }
 
 export function inspectionPath(path: string, params: Record<string, string | number | undefined> = {}): string {

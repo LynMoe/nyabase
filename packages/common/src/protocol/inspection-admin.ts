@@ -7,10 +7,13 @@ import { z } from 'zod';
  * frontend reads them. Reads need user_admin, writes admin.
  *
  *   GET    /overview                                → InspectionOverviewDto
- *   GET    /findings?active&grade&category&containerId&limit&cursor
+ *   GET    /findings?active&grade&category&containerId&q&limit&cursor
  *                                                   → InspectionPage<InspectionFindingDto>
+ *          active=true: only active; active=false: only inactive; absent: both.
+ *          q: case-insensitive substring of the container name or owner username.
  *   GET    /findings/:id                            → InspectionFindingDetailDto
  *   GET    /binaries?state&limit&cursor             → InspectionPage<InspectionBinaryDto>
+ *          state: InspectionBinaryStateFilter, default "all".
  *   GET    /binaries/:sha256                        → InspectionBinaryDetailDto
  *   PUT    /binaries/:sha256/verdict                zPutInspectionVerdictRequest → InspectionBinaryDto
  *   DELETE /binaries/:sha256/verdict                (human verdict only) → InspectionBinaryDto
@@ -23,6 +26,13 @@ import { z } from 'zod';
  * Everything shown here is already redacted at the sensor (argv secrets) and
  * never includes environment variables or file contents.
  */
+
+/** `undecided`: no deciding (human or image) verdict; `decided`: has one. */
+export type InspectionBinaryStateFilter = 'undecided' | 'decided' | 'all';
+export const INSPECTION_BINARY_STATE_FILTERS: readonly InspectionBinaryStateFilter[] = ['undecided', 'decided', 'all'];
+/** Page size bounds for every list (default 50). */
+export const INSPECTION_PAGE_DEFAULT_LIMIT = 50;
+export const INSPECTION_PAGE_MAX_LIMIT = 200;
 
 export type InspectionGrade = 'definite' | 'strong' | 'weak';
 export type InspectionEvidenceSource = 'kb' | 'signature' | 'static' | 'traffic' | 'model' | 'human';

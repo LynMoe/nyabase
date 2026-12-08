@@ -36,6 +36,10 @@ export const INSPECTION_GATEWAY_MAX_REQUEST_BYTES = 256 * 1024;
 /** Gateway response bodies (after JSON encoding). */
 export const INSPECTION_GATEWAY_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
+/** Gateway error codes the Backend answers with itself (body `{ code, message }`). */
+export const INSPECTOR_UNAVAILABLE_CODE = 'INSPECTOR_UNAVAILABLE';
+export const INSPECTOR_TIMEOUT_CODE = 'INSPECTOR_TIMEOUT';
+
 export const zInspectionControlHello = z.object({
   version: z.number().int().positive(),
   inspectorVersion: z.string().min(1).max(128),
