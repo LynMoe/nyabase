@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { copyFile, link, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ELF_STATIC_EXTRACTOR, zAnalyzerBatchResponse, type AnalyzerBatchRequest, type AnalyzerBatchResponse } from '../analyzers/contract.js';
@@ -34,6 +35,27 @@ export interface DockerAnalyzerOptions {
 
 const DEFAULT_MAX_OUTPUT = 64 * 1024 * 1024;
 const STDERR_TAIL = 2000;
+
+/**
+ * The KB's YARA rules where the docker daemon can mount them. `docker run -v` names a path on the
+ * daemon's host, and the KB may sit inside this service's own container image; the data directory
+ * is bind-mounted at the same path on the host and in the container (deploy/docker-compose.yml),
+ * so a copy there works either way. Replaced on every start; null when the KB has no rules.
+ */
+export function stageYaraRules(kbYaraDir: string, dataDir: string): string | null {
+  if (!existsSync(kbYaraDir)) return null;
+  const rules = readdirSync(kbYaraDir).filter((name) => name.endsWith('.yar')).sort();
+  if (rules.length === 0) return null;
+  const target = join(dataDir, 'yara');
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true, mode: 0o755 });
+  chmodSync(target, 0o755);
+  for (const name of rules) {
+    copyFileSync(join(kbYaraDir, name), join(target, name));
+    chmodSync(join(target, name), 0o644);
+  }
+  return target;
+}
 
 /** The exact flags of tools/analyzer/README.md (`Run`), minus the volumes which depend on the batch. */
 export function dockerRunArgs(name: string, image: string, artifactsDir: string, yaraDir: string | null): string[] {

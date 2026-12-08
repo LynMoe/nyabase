@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ArtifactStore } from './artifact-store.js';
-import { dockerRunArgs } from './analyzer-runner.js';
+import { dockerRunArgs, stageYaraRules } from './analyzer-runner.js';
 import { makeTar, sha256 } from './service.test-helper.js';
 import { listTar } from './tar.js';
 
@@ -68,5 +68,27 @@ describe('analyzer docker flags', () => {
     expect(args).toContain('/kb/yara:/yara:ro');
     expect(args.at(-1)).toBe('img:1');
     expect(dockerRunArgs('n', 'img', '/b', null).join(' ')).not.toContain('/yara');
+  });
+});
+
+describe('YARA rules for the analyzer', () => {
+  it('are copied into the data directory, world-readable, replacing an older copy', () => {
+    const root = mkdtempSync(join(tmpdir(), 'yara-stage-'));
+    const kb = join(root, 'kb-yara');
+    mkdirSync(kb);
+    writeFileSync(join(kb, 'a.yar'), 'rule a { condition: true }');
+    writeFileSync(join(kb, 'notes.txt'), 'not a rule');
+    const data = join(root, 'data');
+    mkdirSync(join(data, 'yara'), { recursive: true });
+    writeFileSync(join(data, 'yara', 'stale.yar'), 'rule stale { condition: true }');
+
+    const staged = stageYaraRules(kb, data);
+    expect(staged).toBe(join(data, 'yara'));
+    expect(readFileSync(join(data, 'yara', 'a.yar'), 'utf8')).toContain('rule a');
+    expect(existsSync(join(data, 'yara', 'stale.yar'))).toBe(false);
+    expect(existsSync(join(data, 'yara', 'notes.txt'))).toBe(false);
+    expect(statSync(join(data, 'yara')).mode & 0o777).toBe(0o755);
+    expect(statSync(join(data, 'yara', 'a.yar')).mode & 0o777).toBe(0o644);
+    expect(stageYaraRules(join(root, 'missing'), data)).toBeNull();
   });
 });

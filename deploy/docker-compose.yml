@@ -158,6 +158,9 @@ services:
       INCUS_REQUEST_TIMEOUT_MS: ${INCUS_REQUEST_TIMEOUT_MS:-}
       INCUS_OPERATION_WAIT_TIMEOUT_MS: ${INCUS_OPERATION_WAIT_TIMEOUT_MS:-}
       VICTORIA_METRICS_URL: http://victoriametrics:8428
+      # Optional: the container inspector's link token (`inspector.token`); empty
+      # leaves inspection off. Same value as the inspector service below.
+      INSPECTOR_TOKEN: ${INSPECTOR_TOKEN:-}
     volumes:
       # Copy config.example.yaml to config.yaml and set production secrets first.
       # Compose cannot chmod a host bind-mount; set host mode 0400 (see OPERATIONS.md).
@@ -188,6 +191,105 @@ services:
         - -e
         - >-
           fetch('http://127.0.0.1:3001/api/health/ready')
+          .then((response) => {
+            if (!response.ok) process.exit(1);
+          })
+          .catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 1m
+
+  # ── Optional: the container inspector (profile `inspection`) ──────────────
+  # Started only with COMPOSE_PROFILES=inspection in deploy/.env; see
+  # OPERATIONS.md, 容器巡查. Its variables all have defaults here,
+  # because Compose interpolates the whole file whether a profile is on or not.
+  postgres-inspector-role:
+    image: *postgres-image
+    profiles: [inspection]
+    restart: "no"
+    network_mode: service:postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: postgres
+      INSPECTOR_DB_PASSWORD: ${INSPECTOR_DB_PASSWORD:-}
+    entrypoint:
+      - bash
+      - /opt/nyabase/postgres-inspector-role.sh
+    user: "0:0"
+    volumes:
+      - ./postgres-inspector-role.sh:/opt/nyabase/postgres-inspector-role.sh:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  inspector:
+    <<: *service-defaults
+    profiles: [inspection]
+    image: nyabase-inspector:${NYABASE_INSPECTOR_VERSION:-unset}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.inspector
+      args:
+        NYABASE_VERSION: ${NYABASE_INSPECTOR_VERSION:-unset}
+    ports:
+      # Loopback only: the TLS edge forwards /api/sensor/ here (OPERATIONS.md).
+      - "127.0.0.1:8480:8480"
+    environment:
+      INSPECTOR_TOKEN: ${INSPECTOR_TOKEN:-}
+      INSPECTOR_DATABASE_URL: ${INSPECTOR_DATABASE_URL:-}
+      INSPECTOR_BACKEND_URL: ws://backend:3001/ws/inspector
+      INSPECTOR_PUBLIC_URL: ${INSPECTOR_PUBLIC_URL:-}
+      INSPECTOR_DATA_DIR: ${INSPECTOR_DATA_DIR:-/var/lib/nyabase-inspector}
+    volumes:
+      - ./inspector.yaml:/etc/nyabase/inspector.yaml:ro
+      # The same path inside and outside: the analyzer containers it starts
+      # through the host's Docker daemon mount directories from here.
+      - ${INSPECTOR_DATA_DIR:-/var/lib/nyabase-inspector}:${INSPECTOR_DATA_DIR:-/var/lib/nyabase-inspector}
+      # Starting the sandboxed analyzer needs the Docker daemon; this socket is
+      # root-equivalent on the host, which is why the inspector is optional.
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-65534}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,uid=10002,gid=10002,mode=1770,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: ${INSPECTOR_CPUS:-1.0}
+    mem_limit: ${INSPECTOR_MEMORY_LIMIT:-1g}
+    pids_limit: ${INSPECTOR_PIDS_LIMIT:-256}
+    networks:
+      # edge: the loopback publish and the model gateway; control-plane:
+      # PostgreSQL and the Backend.
+      - edge
+      - control-plane
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-inspector-role:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8480/healthz')
           .then((response) => {
             if (!response.ok) process.exit(1);
           })

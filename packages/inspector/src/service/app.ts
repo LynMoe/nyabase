@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
 import type { InspectionInventory } from '@nyabase/common';
 import type { Pool } from 'pg';
 import { loadKb, type LoadedKb } from '../kb/load.js';
@@ -15,7 +14,7 @@ import { SensorStore } from '../store/sensors.js';
 import { VerdictStore } from '../store/verdicts.js';
 import { AdminApi } from './admin-api.js';
 import { AnalysisWorker } from './analysis-worker.js';
-import { DockerAnalyzerRunner, type AnalyzerRunner } from './analyzer-runner.js';
+import { DockerAnalyzerRunner, stageYaraRules, type AnalyzerRunner } from './analyzer-runner.js';
 import { ArtifactStore } from './artifact-store.js';
 import type { InspectorConfig, ServiceSecrets } from './config.js';
 import { ControlLink, type ControlLinkOptions } from './control-link.js';
@@ -81,9 +80,9 @@ export class InspectorApp {
       db: this.db, kb: this.kb, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests, inventory: this.inventory,
       log, maxArtifactBytes: config.analyzer.maxArtifactBytes, ...(now ? { now } : {}),
     });
-    const yaraDir = join(config.kbDir, 'yara');
     const runner = overrides.analyzer ?? new DockerAnalyzerRunner({
-      docker: config.analyzer.docker, image: config.analyzer.image, scratchDir: this.artifacts.tmpDir, yaraDir: existsSync(yaraDir) ? yaraDir : null,
+      docker: config.analyzer.docker, image: config.analyzer.image, scratchDir: this.artifacts.tmpDir,
+      yaraDir: stageYaraRules(join(config.kbDir, 'yara'), config.dataDir),
       timeoutMs: config.analyzer.batchTimeoutSeconds * 1000,
     });
     this.analysis = new AnalysisWorker({

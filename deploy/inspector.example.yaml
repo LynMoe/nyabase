@@ -1,0 +1,25 @@
+# The container inspector's configuration (packages/inspector, `inspector serve`).
+# Copy to deploy/inspector.yaml. Deployment values (database URL, Backend URL,
+# public URL, data directory) and the link token come from the environment that
+# docker-compose.yml passes; see packages/inspector/README.md for every key.
+listen:
+  address: 0.0.0.0
+  port: 8480
+analyzer:
+  # Built from tools/analyzer and loaded into the host's Docker (OPERATIONS.md).
+  image: nyabase-analyzer:CHANGE_ME_RELEASE
+  batchTimeoutSeconds: 2400
+sensor:
+  intervalSeconds: 60
+  pendingIntervalSeconds: 10
+artifacts:
+  # Executables kept for analysis (LRU; ones waiting for analysis are never evicted).
+  maxBytes: 21474836480
+model:
+  # Investigations of undecided binaries by a model behind a LiteLLM gateway: an
+  # env file with LITELLM_BASE_URL and LITELLM_API_KEY, mode 0400, owned by uid
+  # 10002, inside the data directory. Suggestions are weak evidence only.
+  enabled: false
+  envFile: /var/lib/nyabase-inspector/model.env
+  name: null
+  maxInvestigationsPerHour: 20
