@@ -5,7 +5,10 @@ SCAN_CAP = 128 << 20
 MAX_LEN = 200
 
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#@!$&()*+,;=%\[\]-]{4,180}")
-IPPORT_RE = re.compile(rb"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}(?![\d])")
+# ip:port is found from the literal ':' (a pattern that starts with a digit class is tried at every
+# offset: 3 s of the 6 s strings stage on a 120 MB binary), then the address is matched backwards.
+PORT_RE = re.compile(rb":(\d{2,5})(?!\d)")
+IP_TAIL_RE = re.compile(rb"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\Z")
 MODULE_RES = [re.compile(p) for p in (
     rb"github\.com/[\w.-]+/[\w.-]+", rb"gitlab\.com/[\w.-]+/[\w.-]+",
     rb"golang\.org/x/[\w.-]+", rb"gopkg\.in/[\w.-]+", rb"google\.golang\.org/[\w.-]+",
@@ -92,11 +95,19 @@ def _domains(low):
 
 
 def _ipports(data, n):
+    """`a.b.c.d:port` strings: not preceded by a digit or dot, the port not followed by a digit."""
     out = []
-    for m in IPPORT_RE.finditer(data, 0, n):
-        s = m.group(0).decode()
-        ip, port = s.rsplit(":", 1)
-        if all(int(o) <= 255 for o in ip.split(".")) and int(port) <= 65535:
+    for m in PORT_RE.finditer(data, 0, n):
+        i = m.start()
+        ip = IP_TAIL_RE.search(bytes(data[max(0, i - 16):i]))
+        if ip is None:
+            continue
+        # The 16-byte window may cut the byte before the address: check it against the full data.
+        start = i - len(ip.group(0))
+        if start > 0 and data[start - 1:start] in (b".", b"0", b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9"):
+            continue
+        s = ip.group(0).decode() + ":" + m.group(1).decode()
+        if all(int(o) <= 255 for o in ip.group(0).decode().split(".")) and int(m.group(1)) <= 65535:
             out.append(s)
         if len(out) >= 2000:
             break

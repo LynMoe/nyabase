@@ -28,13 +28,30 @@ def entropy_range(data, off, ln, counts):
         counts.update(data[a:min(a + ENTROPY_CHUNK, end)])
 
 
+# Above this size the whole-file entropy is estimated from ENTROPY_WINDOWS evenly spaced windows:
+# the byte histogram is a pure-Python count (25 s for 175 MB on a slow server CPU, past its time
+# slice), and the value is only context for the model; packing is judged by section entropy.
+ENTROPY_SAMPLE = 32 << 20
+ENTROPY_WINDOWS = 128
+
+
 def file_entropy(data, cap=512 << 20):
     counts = Counter()
     n = min(len(data), cap)
-    step = 8 << 20
-    for off in range(0, n, step):
-        counts.update(data[off:min(off + step, n)])
-    return entropy_counts(counts, n)
+    if n <= ENTROPY_SAMPLE:
+        step = 8 << 20
+        for off in range(0, n, step):
+            counts.update(data[off:min(off + step, n)])
+        return entropy_counts(counts, n)
+    window = ENTROPY_SAMPLE // ENTROPY_WINDOWS
+    stride = (n - window) / (ENTROPY_WINDOWS - 1)
+    total = 0
+    for i in range(ENTROPY_WINDOWS):
+        off = int(i * stride)
+        chunk = data[off:off + window]
+        counts.update(chunk)
+        total += len(chunk)
+    return entropy_counts(counts, total)
 
 
 def _guard(fn, default):
