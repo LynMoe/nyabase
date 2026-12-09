@@ -73,23 +73,6 @@ export function groupContainers(containers: readonly ContainerDto[], grouping: C
   });
 }
 
-/**
- * The column a grouped table thins out: the owner inside a server group, the
- * server inside an owner group. Only the first row of a run names it.
- */
-export function mergedColumn(grouping: ContainerGrouping): 'owner' | 'server' | null {
-  if (grouping === 'server') return 'owner';
-  if (grouping === 'owner') return 'server';
-  return null;
-}
-
-export function repeatsPrevious(group: ContainerGroup, index: number): boolean {
-  const column = mergedColumn(group.grouping);
-  if (column === null || index === 0) return false;
-  const key = column === 'owner' ? ownerKey : (container: ContainerDto) => container.serverId;
-  return key(group.containers[index - 1]!) === key(group.containers[index]!);
-}
-
 export function summarizeContainerGroup(containers: readonly ContainerDto[]): ContainerGroupSummary {
   const owners = new Set<string>();
   const servers = new Set<string>();
