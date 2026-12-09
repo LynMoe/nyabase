@@ -22,7 +22,8 @@ import {
  * Computed from ALL processes of the group on every evaluation, never stored as a verdict.
  *
  * What the group claims to be (best source first): an image / human verdict on the binary, a model suggestion
- * at or above the confidence threshold, a knowledge-base name / path signature (a clue only). The claim selects
+ * at or above the confidence threshold, a knowledge-base content claim (a `claim: true` signature that matched only the binary's
+ * own content), a knowledge-base name / path signature (a clue only). The claim selects
  * the behaviour profile (kb/behaviour.yaml); the flags are behaviour outside that profile plus a few facts that
  * need a person whatever the claim says (packed, run from /tmp, disguised name, prohibited evidence).
  * Names never open ports: a claim made only by a name keeps the default outbound ports and inbound rule.
@@ -67,6 +68,8 @@ export interface Triager {
 interface Claims {
   verdict: TriageClaim | null;
   model: TriageClaim | null;
+  /** A `claim: true` knowledge-base signature matched the binary's own content (never a name or path). */
+  content: TriageClaim | null;
   modelProhibited: { category: string; confidence: number | null } | null;
   /** The model said something, but not confidently enough (clue only). */
   modelWeak: { category: string; family: string | null; confidence: number | null } | null;
@@ -85,7 +88,7 @@ export function createTriager(context: TriageContext = {}): Triager {
   const behaviour = loaded?.kb.behaviour ?? BUILTIN_BEHAVIOUR;
 
   const claimsOf = (shape: GroupShape): Claims => {
-    const out: Claims = { verdict: null, model: null, modelProhibited: null, modelWeak: null, kb: kbClaim(shape.members) };
+    const out: Claims = { verdict: null, model: null, modelProhibited: null, modelWeak: null, content: contentClaim(shape.members), kb: kbClaim(shape.members) };
     const v = shape.sha256 === null ? undefined : verdicts.get(shape.sha256);
     if (!v) return out;
     if (v.by !== VerdictBy.Model) {
@@ -102,10 +105,14 @@ export function createTriager(context: TriageContext = {}): Triager {
   };
 
   /** The allowed category / family most often named by name / path signatures on the members and their binary. */
-  const kbClaim = (members: readonly ProcessFacts[]): TriageClaim | null => {
+  const kbClaim = (members: readonly ProcessFacts[]): TriageClaim | null => mostNamed(members, (p) => index.clueFor(p), 'kb');
+  /** The same over content-claim signatures (build info, crates, embedded strings of the binary). */
+  const contentClaim = (members: readonly ProcessFacts[]): TriageClaim | null => mostNamed(members, (p) => index.contentFor(p), 'content');
+
+  const mostNamed = (members: readonly ProcessFacts[], evidenceOf: (p: ProcessFacts) => Evidence[], source: 'kb' | 'content'): TriageClaim | null => {
     const tally = new Map<string, { category: string; family: string | null; count: number }>();
     for (const p of members) {
-      for (const e of index.clueFor(p)) {
+      for (const e of evidenceOf(p)) {
         const key = `${e.category}\0${e.family ?? ''}`;
         const entry = tally.get(key) ?? { category: e.category, family: e.family, count: 0 };
         entry.count += 1;
@@ -113,12 +120,13 @@ export function createTriager(context: TriageContext = {}): Triager {
       }
     }
     const best = [...tally.values()].sort((a, b) => b.count - a.count || Number(b.family !== null) - Number(a.family !== null) || a.category.localeCompare(b.category) || (a.family ?? '').localeCompare(b.family ?? ''))[0];
-    return best ? { category: best.category, family: best.family, source: 'kb', confidence: null } : null;
+    return best ? { category: best.category, family: best.family, source, confidence: null } : null;
   };
 
   const profileOf = (shape: GroupShape, claims: Claims): { claim: TriageClaim | null; id: string; profile: BehaviourProfile } => {
     // The verdict of an interpreter's binary says nothing about the script: its profile stays the interpreter default.
-    const profileClaim = shape.interpreter ? (claims.model ?? claims.kb) : (claims.verdict ?? claims.model ?? claims.kb);
+    // Content claims are about the binary like verdicts, so they say nothing about an interpreter's script either.
+    const profileClaim = shape.interpreter ? (claims.model ?? claims.kb) : (claims.verdict ?? claims.model ?? claims.content ?? claims.kb);
     const baseKind: ProfileKind = shape.interpreter ? 'interpreter' : 'native';
     const kind: ProfileKind = !shape.interpreter && claims.verdict !== null && profileClaim === claims.verdict ? 'identity' : baseKind;
     // A model claim without a family borrows the one a name clue found in the same category.
@@ -154,7 +162,7 @@ export function createTriager(context: TriageContext = {}): Triager {
     const workloads = new Set(shape.members.map((p) => p.workload));
     const flaggedWorkloads = (binaryFlags.length > 0 ? [...workloads] : [...new Set(flags.map((f) => f.workload).filter((w): w is string => w !== null))]).sort();
     const quiet = isQuiet(shape.members);
-    const decidedClaim = claims.verdict ?? claims.model;
+    const decidedClaim = claims.verdict ?? claims.model ?? claims.content;
     let status: TriageStatus = TriageStatus.Unclaimed;
     if (flags.length > 0) status = TriageStatus.Flagged;
     else if (quiet) status = TriageStatus.Auto;
@@ -186,6 +194,10 @@ export function createTriager(context: TriageContext = {}): Triager {
     if (model) {
       const conf = model.confidence === null ? '' : model.confidence.toFixed(2);
       out.push(`模型判断：${categoryName(model.category)}${model.family ? ` / ${model.family}` : ''}（${conf}${claims.model ? '' : '，不足以采信'}）`);
+    }
+    if (claims.content) {
+      const name = claims.content.family === null ? undefined : loaded?.families.get(claims.content.family)?.name;
+      out.push(`二进制内容符合 ${name ?? categoryName(claims.content.category)}（构建信息 / 依赖 / 内嵌字符串）`);
     }
     if (claims.kb) {
       const name = claims.kb.family === null ? undefined : loaded?.families.get(claims.kb.family)?.name;

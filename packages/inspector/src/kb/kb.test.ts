@@ -161,6 +161,49 @@ describe('loader and checker', () => {
     expect(text).toMatch(/via-family-definite: category devtools is allowed/);
     expect(text).not.toMatch(/direct-weak|grey-strong|prohibited-strong/);
   });
+  it('claim: true is only for binary / yara signatures of an allowed category that read nothing but the binary', () => {
+    const allowed = `- id: devtools
+  name: n
+  allowed: true
+  defaultDisposition: ignore
+  description: d
+  evidenceNeeded: e
+  userNotice: u
+`;
+    const sig = (id: string, kind: string, category: string, match: string, negative = true, claim = true) => `- id: ${id}
+  version: 1
+  kind: ${kind}
+  category: ${category}
+  grade: weak
+  claim: ${claim}
+  description: d
+  match: "${match}"
+  detail: x
+  tests:
+    positive:
+      - ${kind === 'process' ? 'process: { comm: x }' : "binary: { notableStrings: ['a', 'b'] }"}
+${negative ? `    negative:\n      - ${kind === 'process' ? 'process: { comm: y }' : 'binary: { notableStrings: [] }'}\n` : ''}`;
+    const dir = seed({
+      'categories.yaml': `${CATEGORY}${allowed}`,
+      'signatures/a.yaml': [
+        sig('ok', 'binary', 'devtools', "binary.notableStrings.exists(s, s == 'a')"),
+        sig('on-process', 'process', 'devtools', "process.comm == 'x'"),
+        sig('prohibited', 'binary', 'mining', "binary.notableStrings.exists(s, s == 'a')"),
+        sig('reads-path', 'binary', 'devtools', "binary.notableStrings.exists(s, s == 'a') || process.exePath == 'x'"),
+        sig('no-negative', 'binary', 'devtools', "binary.notableStrings.exists(s, s == 'a')", false),
+        sig('no-claim', 'process', 'devtools', "process.comm == 'x'", true, false),
+        sig('mentions-in-string', 'binary', 'devtools', "binary.notableStrings.exists(s, s == 'a' || s == 'process argv')"),
+      ].join(''),
+    });
+    const problems = checkKb(readKbDir(dir).kb).problems.filter((p) => p.includes('claim'));
+    const text = problems.join('\n');
+    expect(text).toMatch(/on-process: claim needs kind binary or yara/);
+    expect(text).toMatch(/prohibited: claim is only for allowed categories/);
+    expect(text).toMatch(/reads-path: claim reads process \/ path \/ argv data/);
+    expect(text).toMatch(/no-negative: claim needs at least one negative test/);
+    expect(text).not.toMatch(/\bok:|no-claim|mentions-in-string/);
+  });
+
   it('the shipped seed passes kb-check and has the expected shape', () => {
     const { kb, problems } = readKbDir(defaultKbDir());
     expect(problems).toEqual([]);

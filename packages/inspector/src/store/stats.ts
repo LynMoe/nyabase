@@ -17,12 +17,14 @@ export interface DayCounts {
   investigationsDone: { auto: number; manual: number };
   investigationsFailed: { auto: number; manual: number };
   newFindings: { definite: number; strong: number; weak: number };
+  modelTokens: { prompt: number; cached: number; completion: number; investigations: number };
 }
 
 export function emptyDay(): DayCounts {
   return {
     newBinaries: 0, newBinariesUndecided: 0, newBinariesDecidedByImage: 0, newBinariesDecidedByHuman: 0, newBinariesAuto: 0, newBinariesNeeded: 0, humanVerdicts: 0,
     investigationsDone: { auto: 0, manual: 0 }, investigationsFailed: { auto: 0, manual: 0 }, newFindings: { definite: 0, strong: 0, weak: 0 },
+    modelTokens: { prompt: 0, cached: 0, completion: 0, investigations: 0 },
   };
 }
 
@@ -85,6 +87,17 @@ export class StatsStore {
       const c = day(r);
       if (!c) continue;
       (r.state === 'done' ? c.investigationsDone : c.investigationsFailed)[r.auto ? 'auto' : 'manual'] += Number(r.n);
+    }
+
+    // Tokens come from the traces; a number that is not numeric (hand-edited row) counts as 0.
+    const num = (key: string) => sql.raw(`coalesce(CASE WHEN jsonb_typeof(trace -> '${key}') = 'number' THEN (trace ->> '${key}')::numeric END, 0)`);
+    const tokens = await sql<{ day: string; prompt: string; cached: string; completion: string; n: string }>`
+      SELECT (finished_at AT TIME ZONE ${tz})::date::text AS day, sum(${num('promptTokens')}) AS prompt, sum(${num('cachedTokens')}) AS cached,
+        sum(${num('completionTokens')}) AS completion, count(*) AS n
+      FROM investigations WHERE state IN ('done', 'failed') AND finished_at >= ${since} AND ${num('promptTokens')} > 0 GROUP BY 1`.execute(this.db);
+    for (const r of tokens.rows) {
+      const c = day(r);
+      if (c) c.modelTokens = { prompt: Number(r.prompt), cached: Number(r.cached), completion: Number(r.completion), investigations: Number(r.n) };
     }
 
     const findings = await sql<{ day: string; grade: 'definite' | 'strong' | 'weak'; n: string }>`

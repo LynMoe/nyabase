@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Activity, Boxes, Bot, FileQuestion, Hourglass, ListChecks, ScanSearch, TriangleAlert } from 'lucide-react';
-import type { InspectionKbDto, InspectionOverviewDto } from '@nyabase/common';
+import { formatBytes, type InspectionKbDto, type InspectionOverviewDto } from '@nyabase/common';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import { MetricTile, SectionCard } from '../layout/section-card.js';
@@ -8,6 +8,8 @@ import { GRADES, GRADE_LABEL, GRADE_VARIANT, categoryName } from '../../lib/insp
 import { relativeTime } from '../../lib/utils.js';
 import { ShadowStats } from './shadow-stats.js';
 import { SensorsTable } from './sensors-table.js';
+
+const RATIO_FORMAT = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 
 export function ShadowModeBanner() {
   return (
@@ -69,6 +71,8 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
         )}
       </SectionCard>
       <ShadowStats />
+      {/* An older inspector build sends no storage figures. */}
+      {overview.storage ? <RetentionCard storage={overview.storage} /> : null}
       <SectionCard
         title="传感器"
         flush
@@ -82,5 +86,28 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
         {' · '}知识库版本 <span className="font-mono">{overview.kbVersion}</span>
       </p>
     </div>
+  );
+}
+
+/** What the inspector keeps on disk: the compressed scan archive and the stored executables (compressed vs as uploaded). */
+function RetentionCard({ storage }: { storage: InspectionOverviewDto['storage'] }) {
+  const ratio = storage.artifactsBytes > 0 ? storage.artifactsOriginalBytes / storage.artifactsBytes : null;
+  return (
+    <SectionCard title="留存" description="扫描记录与取样文件在磁盘上的占用（均为压缩后）" testId="inspection-retention">
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground">扫描存档</dt>
+          <dd className="text-xl font-semibold tabular-nums" data-testid="inspection-archive-bytes">{formatBytes(storage.archiveBytes)}</dd>
+          <dd className="text-xs text-muted-foreground">{storage.archiveOldestDay ? `最早 ${storage.archiveOldestDay}（UTC）` : '暂无记录'}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">取样文件</dt>
+          <dd className="text-xl font-semibold tabular-nums" data-testid="inspection-artifacts-bytes">{formatBytes(storage.artifactsBytes)}</dd>
+          <dd className="text-xs text-muted-foreground">
+            原始大小 {formatBytes(storage.artifactsOriginalBytes)}{ratio !== null && ratio > 1 ? `，压缩 ${RATIO_FORMAT.format(ratio)} 倍` : ''}
+          </dd>
+        </div>
+      </dl>
+    </SectionCard>
   );
 }

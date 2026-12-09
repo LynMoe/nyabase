@@ -158,10 +158,12 @@ export interface TestApp {
   stop: () => Promise<void>;
 }
 
-export async function startTestApp(databaseUrl: string, overrides: AppOverrides & { secrets?: boolean; backendUrl?: string; model?: boolean; autoInvestigate?: boolean; artifactsMaxBytes?: number } = {}): Promise<TestApp> {
+export async function startTestApp(databaseUrl: string, overrides: AppOverrides & { secrets?: boolean; backendUrl?: string; model?: boolean; autoInvestigate?: boolean; artifactsMaxBytes?: number; evaluationIntervalSeconds?: number } = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(join(tmpdir(), 'inspector-data-'));
   const config = parseConfig(JSON.stringify({
     listen: { address: '127.0.0.1', port: 0 }, databaseUrl, dataDir, kbDir: defaultKbDir(), publicUrl: 'https://inspector.test',
+    // 0 = evaluate every report (the tests expect an evaluation right after a report); window tests pass a longer interval.
+    evaluation: { intervalSeconds: overrides.evaluationIntervalSeconds ?? 0 },
     backend: { url: overrides.backendUrl ?? 'ws://127.0.0.1:1/ws/inspector' },
     ...(overrides.artifactsMaxBytes ? { artifacts: { maxBytes: overrides.artifactsMaxBytes } } : {}),
     ...(overrides.model ? { model: { enabled: true, name: 'test-model', autoInvestigate: overrides.autoInvestigate === true } } : {}),

@@ -139,5 +139,6 @@ export function processDto(p: ProcessFacts, raw: InspectionSnapshot['processes']
   return {
     pid: p.pid, startTicks: p.startTicks, comm: p.comm, argv: p.argv, argvTruncated: raw?.argvTruncated ?? false, exePath: p.exePath, exeSha256: p.exeSha256,
     uid: raw?.uid ?? 0, cpuSeconds: p.cpuSeconds, rssBytes: p.rssBytes, listening: p.listening.map(listeningText), remotes: p.remotes.map(remoteText),
+    ...(raw?.exited ? { exited: true } : {}),
   };
 }

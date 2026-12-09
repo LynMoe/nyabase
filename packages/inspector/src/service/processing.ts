@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { zInspectionSnapshot, type InspectionArtifactRequest, type InspectionInventory, type InspectionSnapshot } from '@nyabase/common';
-import type { InventoryEntry } from '../attribution/nyabase.js';
+import { zInspectionSnapshot, type InspectionInventory, type InspectionSnapshot } from '@nyabase/common';
+import { NyabaseAttribution, type InventoryEntry } from '../attribution/nyabase.js';
 import type { LoadedKb } from '../kb/load.js';
 import type { BinaryVerdict } from '../kb/verdicts.js';
 import { subjectId } from '../model/subjects.js';
@@ -12,12 +12,14 @@ import { json } from '../store/db.js';
 import type { BinaryStore, SeenBinary } from '../store/binaries.js';
 import type { FindingStore, FindingUpsert } from '../store/findings.js';
 import type { ArtifactRequestStore } from '../store/requests.js';
-import { liveSnapshots } from '../store/sensors.js';
+import { liveSnapshots, type SensorStore } from '../store/sensors.js';
 import type { InventoryStore } from '../store/misc.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import { TriageStore } from '../store/triage.js';
 import { TriageStatus, DEFAULT_TRIAGE_MODEL_CONFIDENCE } from '../pipeline/triage-types.js';
 import { errorText, type Log } from './log.js';
+import { NO_ARCHIVE, type ScanArchiveSink } from './archive-sink.js';
+import { requestArtifacts, type LiveExecutable } from './artifact-requests.js';
 import { DEFAULT_INTERNAL_NETWORKS, peerDirectoryData } from '../pipeline/peer-directory.js';
 
 /*
@@ -28,6 +30,12 @@ import { DEFAULT_INTERNAL_NETWORKS, peerDirectoryData } from '../pipeline/peer-d
  * and executables with no facts and no deciding verdict are queued as an artifact request (one
  * outstanding per sensor). Single-flight per host: a snapshot that arrives during an evaluation
  * marks the host dirty and is evaluated right after, so bursts coalesce.
+ *
+ * Evaluation windows: a report is merged into the host's pending window (durable, see store/sensors.ts) and the host is evaluated
+ * when that window is `evaluation.intervalSeconds` old (one unref'd timer per host, re-armed after a restart from the stored
+ * start time), when a boot change closes it, or on every report when the interval is 0. The evaluation reads the evaluated window
+ * (`host_snapshots.snapshot`); facts / verdict changes re-run it at once. Artifact requests do not wait for the window: they run
+ * on every report against the newest sample, where processes are still alive.
  */
 
 export interface TriageSettings {
@@ -41,6 +49,7 @@ export const DEFAULT_TRIAGE_SETTINGS: TriageSettings = { modelConfidence: DEFAUL
 export interface ProcessingDeps {
   db: Db;
   kb: LoadedKb;
+  sensors: SensorStore;
   binaries: BinaryStore;
   findings: FindingStore;
   verdicts: VerdictStore;
@@ -58,12 +67,23 @@ export interface ProcessingDeps {
   triage?: TriageSettings;
   /** Called after each evaluation with the sensor's pending request (the analyzer wakes on stored artifacts, not here). */
   onEvaluated?: (serverId: string) => void;
+  /** Seconds between a host's evaluations (config `evaluation.intervalSeconds`); 0 = every report. Default 0. */
+  evaluationIntervalSeconds?: number;
+  /** Receives every report's snapshot and every stored evaluation (default: keeps nothing). */
+  archive?: ScanArchiveSink;
 }
 
-const MAX_REQUEST_ITEMS = 16;
-/** One artifact upload may carry at most this many bytes of executables (the upload cap is larger). */
-const MAX_REQUEST_BYTES = 700 * 1024 * 1024;
-const DEFAULT_RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
+/** One sensor report that carried a snapshot, after it was merged into the host's pending window. */
+export interface ReportedSample {
+  serverId: string;
+  sensorId: string;
+  snapshot: InspectionSnapshot;
+  receivedAt: Date;
+  flush: 'stored' | null;
+  /** When the pending window started (null = none). */
+  pendingSince: Date | null;
+}
+
 /**
  * One host's evaluation normally takes well under a second; past this the worker is terminated and
  * the host keeps its previous findings until the next snapshot (sensors report every minute, so a
@@ -136,9 +156,20 @@ export function triageEntries(groups: PipelineResult['report']['undecided']): Ho
   }));
 }
 
+/** The workload processes of a snapshot that are alive in it and have a hashed executable (the ones an artifact can be fetched through). */
+export function liveExecutables(snapshot: InspectionSnapshot, isWorkload: (cgroup: string) => boolean): LiveExecutable[] {
+  const out: LiveExecutable[] = [];
+  for (const p of snapshot.processes) {
+    if (p.exited || !p.exe?.sha256 || !isWorkload(p.cgroup)) continue;
+    out.push({ pid: p.pid, startTicks: p.startTicks, sha256: p.exe.sha256, size: p.exe.size });
+  }
+  return out;
+}
+
 export class HostProcessor {
   private readonly state = new Map<string, { running: boolean; dirty: boolean }>();
   private readonly flights = new Set<Promise<void>>();
+  private readonly timers = new Map<string, { timer: NodeJS.Timeout; since: number }>();
   private stopped = false;
   private undecidedListener: ((groups: PipelineResult['report']['undecided']) => Promise<unknown>) | null = null;
 
@@ -153,7 +184,75 @@ export class HostProcessor {
     return (this.deps.now ?? (() => new Date()))();
   }
 
-  /** Evaluates the host's latest snapshot soon; calls during an evaluation coalesce into one more run. */
+  private get intervalMs(): number {
+    return (this.deps.evaluationIntervalSeconds ?? 0) * 1000;
+  }
+
+  /**
+   * A report with a snapshot was stored (and merged into the host's pending window): archive the sample, ask for the artifacts of its
+   * live processes, and evaluate now or when the window is due. Never throws.
+   */
+  onReport(sample: ReportedSample): void {
+    if (this.stopped) return;
+    const flight = this.handleReport(sample).catch((error: unknown) => this.deps.log(`report handling ${sample.serverId} failed: ${errorText(error)}`)).finally(() => this.flights.delete(flight));
+    this.flights.add(flight);
+  }
+
+  private async handleReport(sample: ReportedSample): Promise<void> {
+    const { serverId } = sample;
+    void (this.deps.archive ?? NO_ARCHIVE).sample({ serverId, sensorId: sample.sensorId, receivedAt: sample.receivedAt, snapshot: sample.snapshot })
+      .catch((error: unknown) => this.deps.log(`archive sample ${serverId} failed: ${errorText(error)}`));
+    try {
+      await this.requestArtifactsFor(serverId, sample.sensorId, sample.snapshot);
+    } catch (error) {
+      this.deps.log(`artifact requests ${serverId} failed: ${errorText(error)}`);
+    }
+    if (sample.flush === 'stored') this.schedule(serverId);
+    if (this.intervalMs === 0) await this.flush(serverId);
+    else if (sample.pendingSince) this.arm(serverId, sample.pendingSince);
+  }
+
+  /** The per-report artifact step: attribution only (no signatures, no fusion) over the newest sample. */
+  private async requestArtifactsFor(serverId: string, sensorId: string, snapshot: InspectionSnapshot): Promise<void> {
+    const { deps } = this;
+    const live = liveExecutables(snapshot, () => true);
+    if (live.length === 0 && (await deps.binaries.reanalysisWantedOn(serverId)).length === 0) return;
+    const inventory = await deps.inventory.load();
+    const provider = new NyabaseAttribution(attributionInventory(inventory?.inventory ?? null));
+    await requestArtifacts(deps, serverId, sensorId, liveExecutables(snapshot, (cgroup) => provider.resolve(cgroup) !== null), this.now());
+  }
+
+  /** Arms the host's evaluation timer for a window that started at `since` (one timer per host, unref'd, cleared on stop). */
+  private arm(serverId: string, since: Date): void {
+    if (this.stopped) return;
+    const existing = this.timers.get(serverId);
+    // A new window (after a boot change) has a new start: the old window's timer would close it early.
+    if (existing?.since === since.getTime()) return;
+    if (existing) clearTimeout(existing.timer);
+    const delay = Math.max(0, since.getTime() + this.intervalMs - this.now().getTime());
+    const timer = setTimeout(() => {
+      this.timers.delete(serverId);
+      const flight = this.flush(serverId).catch((error: unknown) => this.deps.log(`window flush ${serverId} failed: ${errorText(error)}`)).finally(() => this.flights.delete(flight));
+      this.flights.add(flight);
+    }, delay);
+    timer.unref();
+    this.timers.set(serverId, { timer, since: since.getTime() });
+  }
+
+  /** Closes the host's pending window (it becomes the evaluated one) and evaluates it. */
+  async flush(serverId: string): Promise<void> {
+    const timer = this.timers.get(serverId);
+    if (timer) clearTimeout(timer.timer);
+    this.timers.delete(serverId);
+    if (await this.deps.sensors.promotePending(serverId)) this.schedule(serverId);
+  }
+
+  /** After a restart: re-arm the evaluation timer of every host with a window being collected (due ones fire at once). */
+  async resume(): Promise<void> {
+    for (const w of await this.deps.sensors.pendingWindows()) this.arm(w.serverId, w.pendingSince);
+  }
+
+  /** Evaluates the host's evaluated window soon; calls during an evaluation coalesce into one more run. */
   schedule(serverId: string): void {
     if (this.stopped) return;
     const current = this.state.get(serverId);
@@ -183,13 +282,15 @@ export class HostProcessor {
     }
   }
 
-  /** Resolves when nothing is running or queued (tests, shutdown). */
+  /** Resolves when nothing is running or queued (tests, shutdown). Pending windows waiting for their timer do not count. */
   async idle(): Promise<void> {
     while (this.flights.size > 0) await Promise.all([...this.flights]);
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    for (const { timer } of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
     await this.idle();
   }
 
@@ -200,75 +301,38 @@ export class HostProcessor {
     for (const host of hosts) this.schedule(host);
   }
 
-  /** One evaluation of one host (exposed for tests; `schedule` is the entry point). */
+  /** One evaluation of one host's evaluated window (exposed for tests; `schedule` is the entry point). */
   async evaluate(serverId: string): Promise<void> {
     const { deps } = this;
     const row = await liveSnapshots(deps.db).selectAll('host_snapshots').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
     if (!row) return;
     const snapshot = zInspectionSnapshot.parse(row.snapshot);
     const now = this.now();
-    const { result, verdicts } = await evaluateSnapshot(deps, snapshot, now);
+    const { result } = await evaluateSnapshot(deps, snapshot, now);
 
     await deps.findings.applyEvaluation(serverId, randomUUID(), row.taken_at, findingUpserts(result, deps.kb));
     const seen = seenBinaries(snapshot, result);
     await deps.binaries.recordHost(serverId, seen, now);
     // "Needed triage at some point": classified automatically does not count.
     await deps.binaries.markUndecidedSeen(result.report.undecided.filter((g) => isInvestigableGroup(g) && g.triage.status !== TriageStatus.Auto).map((g) => g.key), now);
-    await this.queueArtifacts(serverId, row.sensor_id, snapshot, result, verdicts, seen, now);
+    // Re-evaluations (new facts, a re-analysis request) also ask for what is still alive in the window; every report asks on its own sample.
+    const workload = new Set(result.extraction.processes.map((p) => `${p.pid}@${p.startTicks}`));
+    await requestArtifacts(deps, serverId, row.sensor_id, liveExecutables({ ...snapshot, processes: snapshot.processes.filter((p) => workload.has(`${p.pid}@${p.startTicks}`)) }, () => true), now);
 
     const evaluation: HostEvaluation = {
       counts: { workloads: result.report.counts.workloads, processes: result.report.counts.processes, findings: result.report.counts.findings },
       undecidedKeys: result.report.undecided.map((g) => g.key),
       triage: triageEntries(result.report.undecided),
     };
-    await deps.db.updateTable('host_snapshots').set({ evaluation: json(evaluation), evaluated_at: now }).where('sensor_id', '=', row.sensor_id).where('taken_at', '=', row.taken_at).execute();
+    const stored = await deps.db.updateTable('host_snapshots').set({ evaluation: json(evaluation), evaluated_at: now }).where('sensor_id', '=', row.sensor_id).where('taken_at', '=', row.taken_at).executeTakeFirst();
+    if (Number(stored.numUpdatedRows) > 0) {
+      const window = { from: (row.window_from ?? row.taken_at).toISOString(), to: row.taken_at.toISOString(), samples: row.window_samples };
+      void (deps.archive ?? NO_ARCHIVE).evaluation({ serverId, sensorId: row.sensor_id, at: now, window, evaluation })
+        .catch((error: unknown) => deps.log(`archive evaluation ${serverId} failed: ${errorText(error)}`));
+    }
     // Flag episodes read the live evaluations, so they follow the stored evaluation (and precede the automatic investigation that keys on them).
     await new TriageStore(deps.db).updateFlagEpisodes(result.report.undecided.filter((g) => isInvestigableGroup(g) && g.triage.status === TriageStatus.Flagged).map((g) => g.key), now);
     await this.undecidedListener?.(result.report.undecided);
     deps.onEvaluated?.(serverId);
-  }
-
-  private async queueArtifacts(serverId: string, sensorId: string, snapshot: InspectionSnapshot, result: PipelineResult, verdicts: ReadonlyMap<string, BinaryVerdict>, seen: readonly SeenBinary[], now: Date): Promise<void> {
-    const { deps } = this;
-    // Executables an admin asked to have analyzed again but that are gone from disk are fetched even when a verdict decides them.
-    const wanted = [...new Set([
-      ...result.extraction.missingFacts.filter((sha) => {
-        const verdict = verdicts.get(sha);
-        return verdict === undefined || verdict.by === 'model';
-      }),
-      ...await deps.binaries.reanalysisWantedOn(serverId),
-    ])];
-    if (wanted.length === 0) return;
-    const sizeOf = new Map(seen.map((s) => [s.sha256, s.size ?? 0]));
-    const eligible = await deps.binaries.needingArtifact(wanted, now, deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
-    const tooLarge = [...eligible].filter((sha) => (sizeOf.get(sha) ?? 0) > deps.maxArtifactBytes);
-    if (tooLarge.length > 0) await deps.binaries.setStateKeepingFacts(tooLarge, 'unavailable', now, 'executable is larger than the analyzer limit');
-    const candidates = [...eligible].filter((sha) => !tooLarge.includes(sha)).sort();
-    if (candidates.length === 0 || await deps.requests.open(sensorId)) return;
-    if (deps.maxStoredBytes !== undefined && await deps.binaries.pendingArtifactBytes() > deps.maxStoredBytes) return;
-
-    // One live process per executable: the sensor re-reads it through /proc/<pid>/exe and checks the start time.
-    const workloadProcesses = new Set(result.extraction.processes.map((p) => `${p.pid}@${p.startTicks}`));
-    const byHash = new Map<string, { pid: number; startTicks: string }>();
-    for (const p of snapshot.processes) {
-      if (p.exe?.sha256 && !byHash.has(p.exe.sha256) && workloadProcesses.has(`${p.pid}@${p.startTicks}`)) byHash.set(p.exe.sha256, p);
-    }
-    const items: InspectionArtifactRequest[] = [];
-    let bytes = 0;
-    for (const sha of candidates) {
-      const process = byHash.get(sha);
-      if (!process) continue;
-      const size = sizeOf.get(sha) ?? 0;
-      if (items.length > 0 && bytes + size > MAX_REQUEST_BYTES) continue;
-      items.push({ pid: process.pid, startTicks: process.startTicks, sha256: sha });
-      bytes += size;
-      if (items.length >= MAX_REQUEST_ITEMS) break;
-    }
-    if (items.length === 0) return;
-    const created = await deps.requests.create(sensorId, items, now);
-    if (created) {
-      await deps.binaries.setStateKeepingFacts(items.map((i) => i.sha256), 'fetching', now);
-      await deps.binaries.markFetchRequested(items.map((i) => i.sha256), now);
-    }
   }
 }

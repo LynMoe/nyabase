@@ -40,6 +40,8 @@ export interface DockerAnalyzerOptions {
   yaraDir: string | null;
   timeoutMs: number;
   maxOutputBytes?: number;
+  /** Puts an item's plain content at `target` (the artifact store decompresses). Default: hard link or copy of `item.file`. */
+  stage?: (item: AnalyzerItem, target: string) => Promise<void>;
 }
 
 const DEFAULT_MAX_OUTPUT = 64 * 1024 * 1024;
@@ -100,13 +102,14 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
 
   async run(items: readonly AnalyzerItem[], runOptions: { timeoutMs?: number } = {}): Promise<AnalyzerBatchResponse> {
     const { options } = this;
-    // The container runs as uid 65534: it gets a fresh directory (0755) of hard links to the 0644 artifacts, never the store itself.
+    // The container runs as uid 65534: it gets a fresh directory (0755) of plain copies (hard links of raw files, decompressed copies of compressed ones; deleted after the batch), never the store itself.
     const batchDir = join(options.scratchDir, `batch-${randomUUID()}`);
     await mkdir(batchDir, { recursive: true, mode: 0o755 });
     try {
       for (const item of items) {
         const target = join(batchDir, item.sha256);
-        await link(item.file, target).catch(() => copyFile(item.file, target));
+        if (options.stage) await options.stage(item, target);
+        else await link(item.file, target).catch(() => copyFile(item.file, target));
       }
       const request: AnalyzerBatchRequest = {
         extractor: ELF_STATIC_EXTRACTOR,

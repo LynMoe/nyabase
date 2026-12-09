@@ -1,5 +1,6 @@
 import { UsageError, parseArgs, type Command, type Io } from './cli-args.js';
 import { analyzeCommand } from './commands/analyze.js';
+import { archiveCommand } from './commands/archive.js';
 import { evalCommand } from './commands/eval.js';
 import { evalCasesCommand } from './commands/eval-cases.js';
 import { investigateCommand } from './commands/investigate.js';
@@ -18,6 +19,7 @@ export const COMMANDS: Record<string, Command> = {
   eval: evalCommand,
   'eval-cases': evalCasesCommand,
   serve: serveCommand,
+  archive: archiveCommand,
   'image-verdicts': imageVerdictsCommand,
 };
 

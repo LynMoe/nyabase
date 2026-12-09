@@ -18,16 +18,28 @@ export async function enforceArtifactCap(binaries: BinaryStore, artifacts: Artif
   return evicted;
 }
 
-/** Startup reconciliation: files nobody records are deleted; records whose file is gone are cleared. */
+/**
+ * Startup reconciliation: files nobody records are deleted; records whose file is gone are cleared; a raw file next to its compressed
+ * twin (a crash between the rename and the removal) is dropped; recorded sizes are brought in line with what is on disk.
+ */
 export async function reconcileArtifacts(binaries: BinaryStore, artifacts: ArtifactStore, log: Log): Promise<void> {
-  const recorded = await binaries.artifactShas();
-  const onDisk = new Set(await artifacts.listStored());
-  for (const sha of onDisk) {
-    if (!recorded.has(sha)) await artifacts.remove(sha);
+  const recorded = await binaries.artifactRecords();
+  const onDisk = await artifacts.listStored();
+  const present = new Set(onDisk.map((f) => f.sha256));
+  let orphans = 0;
+  for (const file of onDisk) {
+    if (!recorded.has(file.sha256)) {
+      await artifacts.remove(file.sha256);
+      orphans += 1;
+    } else if (file.compressed) {
+      const bytes = await artifacts.compress(file.sha256);
+      if (bytes !== null && recorded.get(file.sha256) !== bytes) await binaries.setArtifactStoredBytes(file.sha256, bytes);
+    } else if (recorded.get(file.sha256) !== null) {
+      await binaries.setArtifactStoredBytes(file.sha256, null);
+    }
   }
-  for (const sha of recorded) {
-    if (!onDisk.has(sha)) await binaries.clearArtifact(sha);
+  for (const sha of recorded.keys()) {
+    if (!present.has(sha)) await binaries.clearArtifact(sha);
   }
-  const orphans = [...onDisk].filter((sha) => !recorded.has(sha)).length;
   if (orphans > 0) log(`artifact store: removed ${orphans} unrecorded files`);
 }

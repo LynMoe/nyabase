@@ -93,6 +93,11 @@ export class AnalysisWorker {
     }
   }
 
+  /** True while a batch is being prepared or run (the artifact compactor waits for this to clear). */
+  get busy(): boolean {
+    return this.running !== null;
+  }
+
   wake(): void {
     if (this.stopped) return;
     this.dirty = true;

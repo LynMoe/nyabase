@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateSyntheticCases } from '../eval/cases-synthetic.js';
 import { contextForCase } from '../eval/cases.js';
-import { MAX_BUNDLE_BYTES, buildGroupBundle, clip } from './bundle.js';
+import { MAX_BUNDLE_BYTES, MAX_PREFETCH_STRINGS, buildGroupBundle, clip } from './bundle.js';
 import { buildGroups } from '../pipeline/groups.js';
 import { zBinaryVerdict } from '../kb/verdicts.js';
 import { ChatClient } from './client.js';
 import { FIXTURE_KB } from './fixture-kb.test-helper.js';
-import { investigate, verdictSuggestion } from './investigate.js';
+import { investigate, verdictSuggestion, withPrefetch } from './investigate.js';
 import { startMockServer, textReply, toolReply, VERDICT_JSON, type MockServer } from './mock-server.test-helper.js';
-import { buildSystemPrompt } from './prompt.js';
+import { buildSystemPrompt, buildUserMessage, PROMPT_VERSION } from './prompt.js';
 import { cidrContains, executeTool, MAX_TOOL_RESULT_BYTES, type InvestigationContext } from './tools.js';
 import { makeProcess, Rng } from '../eval/synthetic-builders.js';
 
@@ -38,6 +38,7 @@ describe('investigate', () => {
     expect(result.trace.jsonValid).toBe(true);
     expect(result.trace.promptTokens).toBe(30);
     expect(result.trace.reasoningTokens).toBe(3);
+    expect(result.trace.cachedTokens).toBe(0);
     // the tool result went back to the model
     const second = server!.requests[1]!.body.messages as Array<{ role: string; content: string }>;
     expect(second.filter((m) => m.role === 'tool')).toHaveLength(2);
@@ -110,6 +111,45 @@ describe('prompt', () => {
     expect(p).toContain('id: mining');
     expect(p).toContain('untrusted');
     expect(p).toContain('"unknown"');
+  });
+});
+
+describe('prompt p4', () => {
+  it('has a system prompt that depends only on the KB, comes first, and a compact user message', async () => {
+    expect(PROMPT_VERSION).toBe('p4');
+    const other = generateSyntheticCases({ perTemplate: 1 }).find((c) => c.id !== frpCase.id)!;
+    server = await startMockServer(() => textReply(VERDICT_JSON));
+    const client = new ChatClient({ baseUrl: server.baseUrl, apiKey: 'k', backoffMs: 1 });
+    for (const c of [frpCase, other]) await investigate({ client, model: 'm', kb: FIXTURE_KB, bundle: c.bundle, context: contextForCase(c, FIXTURE_KB) });
+    const [a, b] = server.requests.map((r) => r.body.messages as Array<{ role: string; content: string }>);
+    expect(a![0]).toEqual({ role: 'system', content: buildSystemPrompt(FIXTURE_KB) });
+    expect(b![0]).toEqual(a![0]);
+    expect(a![1]!.role).toBe('user');
+    expect(a![1]!.content).not.toContain('\n ');
+    expect(buildSystemPrompt(FIXTURE_KB)).toContain('不要再对同一个 sha256 调用 binary_facts');
+    expect(buildSystemPrompt(FIXTURE_KB)).toContain('untrusted');
+    expect(buildUserMessage(frpCase.bundle as never)).not.toContain('\n ');
+  });
+
+  it('prefetches binary facts: trusted numbers in trusted, bounded clipped strings in untrusted', () => {
+    const binary = frpCase.context!.binaries[0]!;
+    const facts = { ...binary, notableStrings: ['x'.repeat(1000), 'dup-string', 'dup-string', 'tiny', ...Array.from({ length: 300 }, (_, i) => `string-number-${i}-${'y'.repeat(40)}`)] };
+    const context = { ...contextForCase(frpCase, FIXTURE_KB), binaries: { [facts.sha256]: facts } };
+    const bundle: Record<string, unknown> = { ...frpCase.bundle, trusted: { ...(frpCase.bundle.trusted as object), sha256: facts.sha256 } };
+    const out = withPrefetch(bundle, context);
+    const summary = out.trusted.binary as Record<string, unknown>;
+    expect(summary.notableStringsTotal).toBe(facts.notableStrings.length);
+    expect(summary).toHaveProperty('goVersion');
+    const strings = out.untrusted.notableStrings as string[];
+    expect(strings.length).toBeLessThanOrEqual(MAX_PREFETCH_STRINGS);
+    expect(strings[0]!.length).toBeLessThanOrEqual(161);
+    expect(strings.filter((s) => s === 'dup-string')).toHaveLength(1);
+    expect(strings).not.toContain('tiny');
+    expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThanOrEqual(MAX_BUNDLE_BYTES);
+    expect(JSON.stringify(out.trusted)).not.toContain('string-number');
+    // the caller's bundle is untouched; without facts for the sha256 the bundle is unchanged
+    expect(bundle.untrusted).toEqual(frpCase.bundle.untrusted);
+    expect(withPrefetch(frpCase.bundle, { ...context, binaries: {} })).toEqual(frpCase.bundle);
   });
 });
 

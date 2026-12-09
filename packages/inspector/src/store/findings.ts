@@ -3,6 +3,7 @@ import type { Evidence } from '../model/evidence.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import type { Db, FindingsTable } from './db.js';
 import { json } from './db.js';
+import type { RecordSink } from './record-sink.js';
 
 export type FindingRow = Selectable<FindingsTable>;
 
@@ -33,6 +34,7 @@ export interface FindingFilter {
 
 const CHUNK = 200;
 /** Findings that have been gone this long are deleted (process subjects come and go). */
+const PRUNE_BATCH = 500;
 export const INACTIVE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class FindingStore {
@@ -60,9 +62,23 @@ export class FindingStore {
     });
   }
 
-  async pruneInactive(now = new Date()): Promise<number> {
-    const result = await this.db.deleteFrom('findings').where('active', '=', false).where('last_seen_at', '<', new Date(now.getTime() - INACTIVE_KEEP_MS)).executeTakeFirst();
-    return Number(result.numDeletedRows);
+  /** Deletes findings inactive for `INACTIVE_KEEP_MS`; with a `sink` each batch is archived first and only archived rows are deleted (a failing sink throws, nothing more is deleted). */
+  async pruneInactive(now = new Date(), sink?: RecordSink): Promise<number> {
+    const cutoff = new Date(now.getTime() - INACTIVE_KEEP_MS);
+    if (!sink) {
+      const result = await this.db.deleteFrom('findings').where('active', '=', false).where('last_seen_at', '<', cutoff).executeTakeFirst();
+      return Number(result.numDeletedRows);
+    }
+    let deleted = 0;
+    for (;;) {
+      const rows = await this.db.selectFrom('findings').selectAll().where('active', '=', false).where('last_seen_at', '<', cutoff).orderBy('id').limit(PRUNE_BATCH).execute();
+      if (rows.length === 0) return deleted;
+      await sink.archive('finding', rows, now);
+      // Re-checked: a finding that became active again in the meantime stays (its archived copy is just a duplicate of history).
+      const result = await this.db.deleteFrom('findings').where('id', 'in', rows.map((r) => r.id)).where('active', '=', false).where('last_seen_at', '<', cutoff).executeTakeFirst();
+      deleted += Number(result.numDeletedRows);
+      if (rows.length < PRUNE_BATCH) return deleted;
+    }
   }
 
   async get(id: string): Promise<FindingRow | null> {

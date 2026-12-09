@@ -131,6 +131,7 @@ export function triageFlagLabel(kind: string): string {
 export const TRIAGE_CLAIM_SOURCE_LABEL: Record<InspectionTriageClaimDto['source'], string> = {
   verdict: '镜像或人工裁决',
   model: '模型建议',
+  content: '二进制内容符合知识库',
   kb: '知识库线索（不单独算数）',
 };
 

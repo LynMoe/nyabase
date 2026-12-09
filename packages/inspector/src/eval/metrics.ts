@@ -36,6 +36,7 @@ export interface ModelMetrics {
   latencyP50Ms: number;
   latencyP95Ms: number;
   promptTokens: number;
+  cachedTokens: number;
   completionTokens: number;
   reasoningTokens: number;
 }
@@ -66,7 +67,7 @@ export function computeMetrics(model: string, records: EvalRecord[], kb: Knowled
   let benignCases = 0; let benignFalsePositives = 0;
   let familyCases = 0; let familyCorrect = 0;
   let jsonValid = 0; let failures = 0;
-  let toolCalls = 0; let prompt = 0; let completion = 0; let reasoning = 0;
+  let toolCalls = 0; let prompt = 0; let cached = 0; let completion = 0; let reasoning = 0;
   const latencies: number[] = [];
   for (const r of records) {
     const predicted = r.verdict?.category ?? null;
@@ -96,6 +97,7 @@ export function computeMetrics(model: string, records: EvalRecord[], kb: Knowled
     if (r.trace.jsonValid) jsonValid++;
     toolCalls += r.trace.toolCalls.length;
     prompt += r.trace.promptTokens;
+    cached += r.trace.cachedTokens ?? 0;
     completion += r.trace.completionTokens;
     reasoning += r.trace.reasoningTokens;
     latencies.push(r.trace.latencyMs);
@@ -122,6 +124,7 @@ export function computeMetrics(model: string, records: EvalRecord[], kb: Knowled
     latencyP50Ms: percentile(latencies, 50),
     latencyP95Ms: percentile(latencies, 95),
     promptTokens: prompt,
+    cachedTokens: cached,
     completionTokens: completion,
     reasoningTokens: reasoning,
   };

@@ -81,6 +81,8 @@ export const zInspectionProcess = z.object({
   rssBytes: z.number().int().nonnegative(),
   /** Paths of shared objects mapped executable (from /proc/<pid>/maps), deduplicated, capped. */
   libraries: z.array(z.string()),
+  /** Only in an evaluation window (never sent by the sensor): the process was in an earlier sample of the window but not in the newest one. */
+  exited: z.boolean().optional(),
 });
 export type InspectionProcess = z.infer<typeof zInspectionProcess>;
 
@@ -143,6 +145,8 @@ export const zInspectionSnapshot = z.object({
   /** Set when a cap cut the listing (processes, sockets per netns, …). */
   truncated: z.array(z.string()),
   errors: z.array(zInspectionError),
+  /** Only in an evaluation window (never sent by the sensor): the merge of `samples` reports, the first taken at `from` (RFC 3339), the newest at `takenAt`. */
+  window: z.object({ from: z.string(), samples: z.number().int().positive() }).optional(),
 });
 export type InspectionSnapshot = z.infer<typeof zInspectionSnapshot>;
 

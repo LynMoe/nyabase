@@ -13,7 +13,16 @@ sensor:
   intervalSeconds: 60
   pendingIntervalSeconds: 10
 artifacts:
-  # Executables kept for analysis (LRU; ones waiting for analysis are never evicted).
+  # Executables kept for analysis, as BYTES ON DISK (they are stored zstd-compressed, ~3x smaller than
+  # the originals). LRU; ones waiting for analysis are never evicted.
+  maxBytes: 21474836480
+archive:
+  # Every sensor report and evaluation, plus the rows the retention prunes delete, kept compressed under
+  # <dataDir>/archive (read with `inspector archive read|stats`). About 12-20 MB a day for 7 hosts
+  # (reports every minute), so a year is ~4.5-8 GB. Whole days are removed oldest first when older
+  # than retentionDays or when the archive exceeds maxBytes; today is never removed.
+  enabled: true
+  retentionDays: 365
   maxBytes: 21474836480
 model:
   # Investigations of undecided binaries by a model behind a LiteLLM endpoint: an

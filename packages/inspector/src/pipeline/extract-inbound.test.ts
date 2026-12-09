@@ -72,3 +72,17 @@ describe('report: triage', () => {
     expect(text).toMatch(/分诊：/);
   });
 });
+
+describe('extract: pid reuse inside an evaluation window', () => {
+  it('resolves the ancestry through the live process, not the dead one with the same pid', () => {
+    const snapshot = structuredClone(base);
+    const child = snapshot.processes.find((p: { pid: number }) => p.pid === 130);
+    const live = snapshot.processes.find((p: { pid: number }) => p.pid === child.ppid);
+    const dead = { ...structuredClone(live), startTicks: '1', comm: 'deadparent', exited: true };
+    // The dead one is listed after the live one, as a merged window lists exited processes.
+    snapshot.processes.push(dead);
+    const ancestry = extract(zInspectionSnapshot.parse(snapshot), provider).processes.find((p) => p.pid === 130)?.ancestry ?? [];
+    expect(ancestry[0]).toBe(live.comm);
+    expect(ancestry).not.toContain('deadparent');
+  });
+});

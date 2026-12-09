@@ -8,6 +8,9 @@ import { GRADES, GRADE_LABEL, inspectionPath } from '../../lib/inspection.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { InspectionQueryView } from './inspection-query-view.js';
 
+/** Token counts: 950, 12.3K, 4.56M. */
+const TOKEN_FORMAT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+
 function percent(rate: number | null): string {
   return rate === null ? '—' : `${Math.round(rate * 1000) / 10}%`;
 }
@@ -18,13 +21,22 @@ export function agreementText(agreement: InspectionStatsDto['modelAgreement']): 
     + `是否违规 ${percent(agreement.allowedRate)}（${agreement.allowedComparable} 个）`;
 }
 
+/** `prompt / cached / completion` (k = thousands, M = millions) and the number of investigations behind them. */
+/** `tokens` is absent when an older inspector build answered. */
+export function tokensText(tokens: InspectionStatsDto['perDay'][number]['modelTokens'] | undefined): string {
+  if (!tokens) return '—';
+  if (tokens.investigations === 0) return '—';
+  const short = (n: number) => TOKEN_FORMAT.format(n);
+  return `${short(tokens.prompt)} / ${short(tokens.cached)} / ${short(tokens.completion)}（${tokens.investigations} 次）`;
+}
+
 function StatsTable({ stats }: { stats: InspectionStatsDto }) {
   const days = [...stats.perDay].reverse();
   return (
     <div className="space-y-3">
       <p className="text-sm" data-testid="inspection-agreement">{agreementText(stats.modelAgreement)}</p>
       <div className="overflow-hidden rounded-lg border">
-        <Table className="min-w-[860px]">
+        <Table className="min-w-[1000px]">
           <TableHeader>
             <TableRow>
               <TableHead>日期</TableHead>
@@ -33,6 +45,7 @@ function StatsTable({ stats }: { stats: InspectionStatsDto }) {
               <TableHead className="text-right">自动归类 / 待分诊</TableHead>
               <TableHead className="text-right">人工裁决</TableHead>
               <TableHead className="text-right">模型调查（自动 / 手动）</TableHead>
+              <TableHead className="text-right">模型 token（prompt / 缓存 / 输出）</TableHead>
               <TableHead className="text-right">新发现（{GRADES.map((grade) => GRADE_LABEL[grade]).join(' / ')}）</TableHead>
             </TableRow>
           </TableHeader>
@@ -52,6 +65,7 @@ function StatsTable({ stats }: { stats: InspectionStatsDto }) {
                     </span>
                   ) : null}
                 </TableCell>
+                <TableCell className="text-right tabular-nums" data-testid="stats-tokens">{tokensText(day.modelTokens)}</TableCell>
                 <TableCell className="text-right tabular-nums">
                   {GRADES.map((grade) => day.newFindings[grade]).join(' / ')}
                 </TableCell>

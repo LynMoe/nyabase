@@ -22,6 +22,8 @@ export interface AdminDeps {
   investigations: InvestigationStore;
   adminLog: AdminLog;
   artifacts: ArtifactStore;
+  /** The scan archive (its size for the overview); null / absent when archiving is off. */
+  archive?: { stats(): Promise<{ totalBytes: number; oldestDay: string | null }> } | null;
   processor: HostProcessor;
   log: Log;
   /** A binary was queued for model investigation. */

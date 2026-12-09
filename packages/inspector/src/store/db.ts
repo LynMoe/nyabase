@@ -72,6 +72,13 @@ export interface HostSnapshotsTable {
   snapshot: Json;
   evaluation: JsonNull<HostEvaluation>;
   evaluated_at: TsNull;
+  /** The evaluation window being collected (migration 000005): the merge of the reports since the last evaluation; null = none. */
+  pending_window: JsonNull<unknown>;
+  pending_since: TsNull;
+  pending_samples: Generated<number>;
+  /** The evaluated window in `snapshot` started here and merges this many reports (`taken_at` is its end). */
+  window_from: TsNull;
+  window_samples: Generated<number>;
 }
 
 export type FactsState = 'pending' | 'fetching' | 'analyzed' | 'unavailable';
@@ -91,6 +98,8 @@ export interface BinariesTable {
   fetch_attempts: Generated<number>;
   extractor_version: ColumnType<string | null, string | null | undefined, string | null>;
   artifact_size: ColumnType<number | null, number | null | undefined, number | null>;
+  /** Bytes the stored artifact takes on disk (compressed); null = not stored, or stored before compression (migration 000005). */
+  artifact_stored_bytes: ColumnType<number | null, number | null | undefined, number | null>;
   artifact_last_used_at: TsNull;
   analysis_batch_failures: Generated<number>;
   analysis_solo_failures: Generated<number>;

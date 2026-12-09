@@ -292,7 +292,12 @@ export function extract(
     return keys;
   };
   for (const [id, list] of members) {
-    const byPid = new Map(list.map((p) => [p.pid, p]));
+    // With a pid reused inside an evaluation window both the dead and the live process are listed: parent lookups want the live one.
+    const byPid = new Map<number, InspectionProcess>();
+    for (const p of list) {
+      const prev = byPid.get(p.pid);
+      if (!prev || prev.exited || !p.exited) byPid.set(p.pid, p);
+    }
     const inodes = [...new Set(list.map((p) => p.netns))];
     for (const inode of inodes) {
       const ns = netnsByInode.get(inode);

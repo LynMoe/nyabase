@@ -12,7 +12,12 @@ import type { UndecidedGroup } from '../pipeline/groups.js';
  */
 
 export const MAX_UNTRUSTED_STRING = 300;
-export const MAX_BUNDLE_BYTES = 12 * 1024;
+/** Whole bundle, compact JSON (p4: raised from 12 KiB because the prefetched binary strings live in it; the median bundle is ~3 KiB). */
+export const MAX_BUNDLE_BYTES = 16 * 1024;
+/** Prefetched notable strings (p4): at most this many, each clipped, within this many bytes of JSON; shrunk first when the bundle is over its cap. */
+export const MAX_PREFETCH_STRINGS = 80;
+export const MAX_PREFETCH_STRING_LENGTH = 160;
+export const MAX_PREFETCH_STRING_BYTES = 6 * 1024;
 
 export interface EvidenceBundle {
   subject: SubjectRef;
@@ -41,7 +46,38 @@ function binarySummary(binary: BinaryFacts): Record<string, unknown> {
     maxSectionEntropy: Number(binary.packer.maxSectionEntropy.toFixed(2)),
     yara: binary.yara.slice(0, 20),
     hasGoBuildInfo: binary.goBuildInfo !== null,
+    machine: binary.elf?.machine ?? null,
+    goVersion: binary.goBuildInfo?.goVersion ?? null,
+    notableStringsTotal: binary.notableStrings.length,
   };
+}
+
+/** The bounded selection of the binary's notable strings the model sees up front (untrusted: they come from the file). */
+export function prefetchStrings(binary: Pick<BinaryFacts, 'notableStrings'>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let bytes = 2;
+  for (const raw of binary.notableStrings) {
+    if (out.length >= MAX_PREFETCH_STRINGS) break;
+    const s = clip(raw, MAX_PREFETCH_STRING_LENGTH);
+    if (s.length < 6 || seen.has(s)) continue;
+    bytes += Buffer.byteLength(JSON.stringify(s)) + 1;
+    if (bytes > MAX_PREFETCH_STRING_BYTES) break;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Puts what the binary_facts tool used to be asked for into the bundle: the trusted summary (numbers / booleans
+ * only) and the untrusted string selection. Idempotent; used when the bundle is built and again by `investigate`,
+ * so bundles stored by an older prompt version (eval cases) get the same content.
+ */
+export function prefetchBinaryEvidence(bundle: EvidenceBundle, binary: BinaryFacts): EvidenceBundle {
+  bundle.trusted.binary = binarySummary(binary);
+  bundle.untrusted.notableStrings = prefetchStrings(binary);
+  return bundle;
 }
 
 function representative(p: ProcessFacts): Record<string, unknown> {
@@ -114,7 +150,7 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     untrusted.goMainModule = binary.goBuildInfo ? clip(binary.goBuildInfo.mainModule) : null;
     untrusted.goDeps = clipAll(binary.goBuildInfo?.deps ?? [], 30);
     untrusted.rustCrates = clipAll(binary.rustCrates, 20);
-    untrusted.notableStrings = clipAll(binary.notableStrings, 40);
+    untrusted.notableStrings = prefetchStrings(binary);
   }
   const subject: SubjectRef = { kind: SubjectKind.Binary, key: group.key };
   return capBundle({ subject, trusted, untrusted });

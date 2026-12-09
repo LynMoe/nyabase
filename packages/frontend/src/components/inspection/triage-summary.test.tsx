@@ -52,6 +52,11 @@ describe('TriageCell', () => {
 });
 
 describe('TriageSection', () => {
+  it('labels a knowledge-base content claim', () => {
+    render(<TriageSection triage={{ ...flagged, claim: { category: 'devtools', family: 'ai-coding-agents', source: 'content', confidence: null } }} kb={kb} />);
+    expect(screen.getByTestId('triage-claim').textContent).toBe('开发工具 / AI 编程助手（二进制内容符合知识库）');
+  });
+
   it('lists claim, profile, clues and each flag with its container and owner', () => {
     render(<TriageSection triage={flagged} kb={kb} />);
     expect(screen.getByTestId('triage-claim').textContent).toBe('开发工具 / AI 编程助手（模型建议，置信度 0.9）');

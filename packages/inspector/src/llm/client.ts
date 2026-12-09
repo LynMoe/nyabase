@@ -38,6 +38,8 @@ export interface ChatRequest {
 
 export interface ChatUsage {
   promptTokens: number;
+  /** Prompt tokens the gateway served from its prefix cache (0 when it does not say). */
+  cachedTokens: number;
   completionTokens: number;
   reasoningTokens: number;
 }
@@ -87,6 +89,7 @@ const zResponse = z.object({
   })).min(1),
   usage: z.object({
     prompt_tokens: z.number().optional(),
+    prompt_tokens_details: z.object({ cached_tokens: z.number().nullable().optional() }).nullable().optional(),
     completion_tokens: z.number().optional(),
     completion_tokens_details: z.object({ reasoning_tokens: z.number().nullable().optional() }).nullable().optional(),
   }).nullable().optional(),
@@ -205,6 +208,7 @@ export class ChatClient {
       finishReason: choice.finish_reason ?? null,
       usage: {
         promptTokens: usage?.prompt_tokens ?? 0,
+        cachedTokens: usage?.prompt_tokens_details?.cached_tokens ?? 0,
         completionTokens: usage?.completion_tokens ?? 0,
         reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? 0,
       },

@@ -94,11 +94,25 @@ or internal network, so any non-loopback inbound connection is external). `Repor
 - `flagged`: any red flag (below) on any process of the group or on the binary: a case for a person, one per flagged workload
   (`flaggedWorkloads`; a binary-level flag, i.e. packed or a prohibited model suggestion, makes every workload running the group a case).
 - `auto`: no flag and either quiet (no socket beyond loopback in any process), or an interpreter script group (judged by behaviour alone),
-  or the binary has a claim of an allowed category: an image / human verdict (benign included), or a model suggestion that is allowed
-  (grey included) or `benign` with `confidence >= triageModelConfidence` (default 0.75). Hash-less groups are auto only when quiet.
+  or the binary has a claim of an allowed category: an image / human verdict (benign included), a model suggestion that is allowed
+  (grey included) or `benign` with `confidence >= triageModelConfidence` (default 0.75), or a **content claim** (below).
+  Claims are ordered verdict > model (at the threshold) > content > kb name / path clue. Hash-less groups are auto only when quiet.
 - `unclaimed`: a networked native binary with nothing saying what it is (hash-less ones too). The service shows them as waiting for
   analysis while the model works on them, and as needing a person when it is off, failed, said `unknown` or was not confident.
   A knowledge-base name / path signature is a clue and selects the profile but is never enough alone.
+
+Content claims (`claim: true` on a signature, `kb/signatures/content-claims.yaml`): a new version of a well-known tool should not go to the
+model just because its name or path is new. A signature of kind `binary` / `yara`, of an allowed category / family, that reads only the binary's
+own facts (Go build info, Rust crates, embedded strings: `binary.*`) and needs several independent facts may be marked `claim: true`. Its match on
+a group's binary is a claim with source `content` (clue line 「二进制内容符合 <软件>（构建信息 / 依赖 / 内嵌字符串）」) and the family's behaviour
+profile applies in full, so the group is `auto` when no red flag fires. Every red flag still applies exactly as for any other claim (exposed listener,
+stray port, masquerade, packed, prohibited evidence ...): a content claim only ends the question "what is it", never "does it behave". Names, paths
+and argv never claim. Findings and fusion are untouched (a content claim is not identity: `explainsProcess` / grades do not change). `kb-check`
+(`claimProblems`) rejects `claim: true` on a signature whose kind is not `binary` / `yara`, whose category is not allowed (a prohibited category can never
+claim), whose `match` names process / path / argv accessors, or that has no negative test; triage re-checks kind and category at use, so a stored KB
+cannot bypass it. Interpreter script groups ignore content claims (the binary says nothing about the script). Shipped signatures: `codex-content`,
+`vscode-cli-content`, `claude-code-content`, `kimi-code-content`, `bytedance-agent-content` (Trae / MarsCode / Doubao agent components), `ckg-server-content`.
+Notable strings are a bounded sample, so a tool whose strings were not sampled (facts with only a handful of strings) is not matched and still goes to the model.
 
 Red flags (`TriageFlagKind`), per process against the behaviour profile unless noted:
 `prohibited_evidence` (evidence of a prohibited category, any grade, any source but the model, on the process, its binary or an endpoint
@@ -139,6 +153,7 @@ investigate --report DIR --env F --model M [--limit N] [--min-score N] [--artifa
 eval-cases --out FILE [--kb D] [--seed 1] [--per-template 2] [--no-synthetic] [--corpus DIR] [--from-report DIR --labels F]
 eval --env F --cases FILE --models a,b --out DIR [--kb D] [--concurrency 4] [--limit N] [--resume]
 kb-check [--kb D]
+archive read|stats (--config FILE | --dir DIR) [--server ID] [--from ISO] [--to ISO] [--type sample|evaluation|record]
 ```
 
 `investigate` appends model suggestions to FILE in the verdict format (always `by: "model"`, the
@@ -181,13 +196,71 @@ publicUrl: https://inspector.example.org      # what sensors reach; used in the 
 databaseUrl: postgres://inspector@db/inspector # the inspector's OWN database, never nyabase's
 backend: { url: wss://backend.example.org/ws/inspector }   # bearer = INSPECTOR_TOKEN (env only)
 kbDir: /opt/inspector/kb                      # default: the seed shipped with the package
-dataDir: /var/lib/inspector                   # artifacts/ (executables, mode 0644 in a 0700 dir) and tmp/
+dataDir: /var/lib/inspector                   # artifacts/ (executables, zstd-compressed), archive/, analyze-tmp/ and tmp/
 analyzer: { image: "nyabase-analyzer:latest", docker: docker, batchTimeoutSeconds: 2400, maxArtifactBytes: 536870912 }
 sensor: { intervalSeconds: 60, pendingIntervalSeconds: 10 }
-artifacts: { maxBytes: 21474836480 }          # LRU by last seen; executables waiting for analysis are never evicted
+evaluation: { intervalSeconds: 300 }          # one evaluation per host per window of reports; 0 = every report (see "Evaluation windows")
+artifacts: { maxBytes: 21474836480 }          # bytes ON DISK (compressed); LRU by last seen; executables waiting for analysis are never evicted
+archive: { enabled: true, retentionDays: 365, maxBytes: 21474836480 }   # compressed scan archive (see "Archive"); whole days go oldest first
 model: { enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20, autoInvestigate: false }
 triage: { modelConfidence: 0.75, platformPeers: [], internalNetworks: [172.16.0.0/12, 192.168.0.0/16] }   # IPv4 CIDRs; platformPeers = the SSH / HTTP proxy hosts
 ```
+
+### Evaluation windows (`evaluation.intervalSeconds`, default 300; 0 = every report)
+
+Sensors report every minute (unchanged); the inspector evaluates a host once per interval on the **merge of every report received
+since its previous evaluation**, so a process or connection that any sample saw is in the window (`src/pipeline/window.ts`, pure and unit-tested):
+
+- processes are keyed by (pid, startTicks), the newest record wins, a known `exe.sha256` is never replaced by null; a process missing from the
+  newest sample stays and is marked `exited` (the admin process lists show 「已退出」). Pid reuse inside one window can attribute an old socket
+  to the new process (socket pids carry no start time); a process that execs another binary keeps its key, so the newest executable wins.
+- network namespaces by inode (interfaces from the newest sample that has it), sockets unioned with the newest state and the union of pids,
+  at most 4096 per namespace (newest sample first); `truncated` / `errors` are unions (errors capped at 500).
+- a report from another boot closes the window (it is evaluated first) and starts a new one. The first report of a host is evaluated at once.
+
+The pending window is durable (`host_snapshots.pending_window` / `pending_since` / `pending_samples`, migration 000005): a per-host unref'd
+timer, re-armed from the stored start after a restart, closes it. Closing moves it to `host_snapshots.snapshot`, the **evaluated window**
+that every view and the investigation worker read (`taken_at` = the window's end, `window_from` / `window_samples`), and stores the evaluation.
+New facts or verdicts re-run the stored evaluated window at once. Finding `last_seen_at` is the window's end.
+Artifact requests do not wait for the window: every report asks for the unknown executables of its own newest sample (processes still alive,
+the sensor re-reads `/proc/<pid>/exe`), with the same rules as before. Every report (`ScanArchiveSink.sample`) and every stored evaluation
+(`ScanArchiveSink.evaluation`, with the window's from / to / samples) goes to the archive.
+
+
+### Archive (`archive.*`, `src/service/archive*.ts`, `src/store/artifact-files.ts`)
+
+What was scanned and what was concluded is kept, compressed (zstd, Node `zlib`, Node >= 22.15; production runs 22.23):
+
+- **Scan archive** `<dataDir>/archive/hosts/<serverId>/<YYYY-MM-DD>/<HHMMSS>-<n>.ndjson.zst` (days are UTC): one zstd frame per host per day and process
+  run, one line per record, flushed after every line (a crash loses at most the line being written; the frame is then simply cut short and
+  readers take every complete line). A restart starts a new part, never appends to an old frame. `{"t":"sample", serverId, sensorId, receivedAt, snapshot}` is every report
+  as received (before it is merged into a window); `{"t":"evaluation", serverId, sensorId, at, window, evaluation}` is every stored evaluation
+  (the `HostEvaluation` with its triage, and the window's from / to / samples). Writes are queued per host (bounded: 600 lines; a full queue or a failed
+  write drops the line, logs and counts it); report handling only enqueues and never sees a failure. `archive.enabled: false` keeps nothing.
+- **Records archive** `<dataDir>/archive/records/<YYYY-MM>/<YYYYMMDD-HHMMSS>-<n>.ndjson.zst`: `{"t":"finding"|"binary"|"artifact_request","prunedAt","row"}`, the
+  full rows of what the 30 / 7 day prunes delete. Each batch is written whole (staged, fsynced, renamed) **before** its rows are deleted, and only archived rows are
+  deleted; if the archive write fails, that deletion is skipped this round and logged (a crash in between archives the batch again: duplicates, never losses).
+  Report receipts, enrollments and revoked sensors (credential hashes) are not records and are deleted as before.
+- **Retention** (hourly, with the housekeeping): whole days (every host's directory of that day) older than `archive.retentionDays`, then the oldest days until the
+  archive (hosts and records) fits `archive.maxBytes`; record months follow the same days. Today (UTC) and the current record month are never removed.
+- **Reading**: `inspector archive read --config FILE [--server ID] [--from ISO] [--to ISO] [--type sample|evaluation|record]` prints the stored lines as NDJSON
+  (`--dir DIR` names an archive directory instead of a config); `inspector archive stats` prints bytes and parts per host and day. The overview's 「留存」 card shows
+  the archive size, its oldest day and the stored executables (on disk vs as uploaded).
+- **Executables at rest**: a verified upload is compressed into `artifacts/<sha256>.zst` (zstd level 10, long-distance matching, 128 MiB window; ELF compresses ~3-3.5x)
+  inside the upload request while the tar's inline budget (64 MiB of source bytes: the sensor waits 120 s for the response) lasts; the rest stays raw. `binaries.artifact_stored_bytes`
+  (migration 000005) is what the file takes on disk (NULL = raw: `artifact_size` counts); the cap `artifacts.maxBytes` and eviction count stored bytes. An `ArtifactCompactor`
+  compresses the raw files (from before compression, or over the budget) one at a time, only while no analyzer batch runs; each file is written as `<sha>.zst.tmp`, fsynced, renamed,
+  the directory fsynced, and only then is the raw file removed. Startup reconciliation accepts both forms (raw only, compressed only, both after a crash: the raw one is dropped), removes
+  `.tmp` leftovers and unrecorded files, and corrects recorded sizes. Readers: the analyzer gets plain copies under `<dataDir>/analyze-tmp/batch-*` (hard link of a raw file or a
+  decompressed copy; that directory, not the store, is what the container mounts; deleted after each batch and at startup); the model's `binary_strings` reads through a decompressing
+  reader capped at its byte limit.
+
+Parameters were measured on production snapshots of two hosts (12 consecutive one-minute samples of 0.19 and 0.74 MB, streaming with a flush per line, Node 22): level 9 with a 16 MiB window
+costs ~2.0 KB per later sample for the big host and ~0.5 KB for the small one (about 100x; the first sample of a stream ~45 KB / ~15 KB), compresses at ~250 MB/s here (production manager ~6x slower:
+the 5 GB/day of raw reports is ~60 KB/s), and an open stream takes ~20 MiB (7 hosts: ~140 MiB). Level 3 costs 25% more bytes, level 15 saves 2% for half the speed; long-distance matching on
+top of the 16 MiB window was slightly worse. At one sample a minute that is ~12-20 MB per day for 7 hosts, ~4.5-8 GB for 365 days, so the defaults (365 days, 20 GiB) fit with margin
+for the evaluations and for drift over longer streams; `inspector archive stats` shows the real figure.
+
 
 How it fits together:
 
@@ -201,8 +274,7 @@ How it fits together:
   30 days). Single-flight per host.
 - **Artifacts**: executables with no facts and no human / image verdict are requested from the sensor (one outstanding
   request per sensor, at most 16 items); an upload is accepted only for requested sha256 names whose content hashes to
-  the name. The analyzer (`docker run` with the flags of `tools/analyzer/README.md`, on a per-batch directory of hard
-  links, concurrency 1) turns them into facts, then the hosts running them are re-evaluated. Unanswered requests
+  the name (stored compressed, see "Archive"). The analyzer (`docker run` with the flags of `tools/analyzer/README.md`, on a per-batch directory of plain copies, concurrency 1) turns them into facts, then the hosts running them are re-evaluated. Unanswered requests
   expire after 10 minutes; three failed fetches mark a binary `unavailable`.
 - **Control link** (`control-link.ts`): the Backend sends the whole inventory (persisted; every host is re-evaluated)
   and gateway requests, answered by the admin API (`admin-api.ts`), which re-checks the role (reads user_admin, writes
@@ -242,6 +314,15 @@ How it fits together:
   undecided / decided by image / human, and how many are classified automatically / need a person now), human verdicts, investigations done / failed (auto vs manual) and new findings by grade, plus the
   model-vs-human agreement over binaries that have both (exact category, and allowed vs prohibited by the KB's `allowed`).
 - After `image-verdicts import`, hosts pick the verdicts up with their next snapshot.
+- **Model investigations (prompt `p4`, `src/llm/`)**: one conversation per investigation: the system prompt (taxonomy from the KB; nothing per case, byte-identical across investigations, always the first message) then
+  the evidence bundle (compact JSON) then at most `INVESTIGATION_MAX_TOOL_CALLS` (4) tool rounds, then the verdict. Every round re-sends the whole conversation, so the gateway's prefix cache matters.
+  What is prefetched into the bundle (so `binary_facts` is not needed): `trusted.binary` (format, static / stripped, packer and entropy, YARA hits, machine, Go version, `notableStringsTotal`) and, as untrusted data, `untrusted.notableStrings`:
+  at most 80 of the binary's notable strings, each clipped to 160 characters, deduplicated, at most 6 KiB of JSON together (`MAX_PREFETCH_*` in `bundle.ts`); `binary_strings` still searches the whole artifact. The whole bundle is capped at 16 KiB
+  (`MAX_BUNDLE_BYTES`, compact JSON; least informative lists shrink first, strings among them; the median bundle is about 3 KiB). The trusted / untrusted split and the injection warnings are unchanged. `investigate` brings bundles stored by older versions
+  (eval cases) up to date from the case's binary facts (`withPrefetch`), so eval measures what production sends.
+  **Token statistics**: each trace records `promptTokens`, `cachedTokens` (the gateway's `usage.prompt_tokens_details.cached_tokens`: prompt tokens served from its prefix cache; 0 when it does not report them, and for traces stored before p4) and `completionTokens`.
+  `GET /stats` per day: `modelTokens { prompt, cached, completion, investigations }` summed from the traces of investigations finished that day (shown in the 影子期统计 table as `prompt / 缓存 / 输出`, k = thousand, M = million); cached / prompt is the cache hit share
+  (low on the first investigations after a prompt change or a KB change, since the system prompt changes then), prompt / investigations is the cost of one investigation. The eval report has a `cached tok` column next to `prompt tok`.
 
 Tests: `NYABASE_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres pnpm --filter @nyabase/inspector test`
 (`*.pg.test.ts` create a uniquely named database each and are skipped without the variable).

@@ -5,6 +5,7 @@ import { issueToken, parseToken, secretMatches } from '../service/tokens.js';
 import { forgetHost } from './binaries.js';
 import type { Database, Db, SensorsTable } from './db.js';
 import { json } from './db.js';
+import { mergeSnapshots, mergeWindows, startsNewWindow } from '../pipeline/window.js';
 
 export type SensorRow = Selectable<SensorsTable>;
 
@@ -12,6 +13,16 @@ export interface EnrolledSensor {
   sensorId: string;
   credential: string;
   serverId: string;
+}
+
+export interface RecordedReport {
+  stored: boolean;
+  /**
+   * Evaluate now instead of when the window's timer is due: `stored` = the evaluated window is waiting for its evaluation (the host's
+   * first report, or a boot change closed the previous window).
+   */
+  flush: 'stored' | null;
+  pendingSince: Date | null;
 }
 
 const RECEIPT_KEEP_MS = 24 * 60 * 60 * 1000;
@@ -32,6 +43,60 @@ async function endSensor(trx: Transaction<Database>, sensorIds: readonly string[
   await trx.updateTable('artifact_requests').set({ state: 'expired', completed_at: now }).where('sensor_id', 'in', sensorIds).where('state', '=', 'pending').execute();
   await trx.updateTable('findings').set({ active: false }).where('server_id', '=', serverId).where('active', '=', true).execute();
   await forgetHost(trx, serverId);
+}
+
+/**
+ * The pending window becomes the evaluated one (`snapshot`); its evaluation is stale until the next evaluation stores a new one.
+ *
+ * Invariant: a window that was never evaluated (`evaluated_at` null: its evaluation is queued, running, or failed) is never thrown away.
+ * A report only ever merges into the pending window; promoting while `snapshot` is still unevaluated folds the stored window and
+ * the pending one together (same boot), so a failing evaluation makes the next window bigger, not smaller. Only a boot change
+ * (a different machine state) starts over.
+ */
+async function promote(trx: Transaction<Database>, sensorId: string, pending: InspectionSnapshot, samples: number, current: { snapshot: unknown; evaluated_at: Date | null }): Promise<void> {
+  const stored = current.evaluated_at === null ? current.snapshot as InspectionSnapshot : null;
+  const window = stored && stored.host.bootId === pending.host.bootId ? mergeWindows(stored, pending) : pending;
+  await trx.updateTable('host_snapshots').set({
+    taken_at: new Date(window.takenAt), snapshot: json(window), evaluation: null, evaluated_at: null,
+    window_from: new Date(window.window?.from ?? window.takenAt), window_samples: window.window?.samples ?? samples,
+    pending_window: null, pending_since: null, pending_samples: 0,
+  }).where('sensor_id', '=', sensorId).execute();
+}
+
+/** Merges a received snapshot into the sensor's pending window under the row lock (a boot change closes the previous window first). */
+async function mergeIntoWindow(trx: Transaction<Database>, sensor: SensorRow, sample: InspectionSnapshot, now: Date): Promise<{ flush: RecordedReport['flush']; pendingSince: Date | null }> {
+  const takenAt = new Date(sample.takenAt);
+  const row = await trx.selectFrom('host_snapshots').select(['taken_at', 'evaluated_at', 'snapshot', 'pending_window', 'pending_since', 'pending_samples'])
+    .where('sensor_id', '=', sensor.id).forUpdate().executeTakeFirst();
+  if (!row) {
+    // The first report of a sensor is evaluated at once.
+    const first = mergeSnapshots(null, sample);
+    await trx.insertInto('host_snapshots').values({
+      sensor_id: sensor.id, server_id: sensor.server_id, taken_at: takenAt, received_at: now, snapshot: json(first), evaluation: null,
+      window_from: takenAt, window_samples: 1,
+    }).execute();
+    return { flush: 'stored', pendingSince: null };
+  }
+  let pending = row.pending_window === null ? null : (row.pending_window as InspectionSnapshot);
+  let samples = row.pending_samples;
+  let since = row.pending_since;
+  const newest = pending ? new Date(pending.takenAt) : row.taken_at;
+  // A late report (older than what the window already holds) is archived by the caller but not merged.
+  if (takenAt.getTime() < newest.getTime()) return { flush: null, pendingSince: since };
+  let flush: RecordedReport['flush'] = null;
+  if (pending && startsNewWindow(pending, sample)) {
+    await promote(trx, sensor.id, pending, samples, row);
+    pending = null;
+    samples = 0;
+    since = null;
+    flush = 'stored';
+  }
+  const merged = mergeSnapshots(pending, sample);
+  since ??= now;
+  await trx.updateTable('host_snapshots').set({
+    received_at: now, pending_window: json(merged), pending_since: since, pending_samples: samples + 1,
+  }).where('sensor_id', '=', sensor.id).execute();
+  return { flush, pendingSince: since };
 }
 
 /** Sensors, their enrollment tokens, report receipts and the latest snapshot per sensor. */
@@ -79,28 +144,43 @@ export class SensorStore {
   }
 
   /**
-   * Stores one report idempotently: false = this (sensor, run, seq) was stored before (a retry).
-   * Only the newest snapshot per sensor is kept.
+   * Stores one report idempotently (`stored: false` = this (sensor, run, seq) was stored before: a retry). A snapshot is merged into
+   * the host's pending evaluation window (pipeline/window.ts), not stored over the evaluated one: `flush` says when it must be
+   * evaluated now;
+   * `pendingSince` is when the pending window started (null = none), for the evaluation timer.
    */
-  async recordReport(sensor: SensorRow, input: { runId: string; seq: number; hello: SensorHello; dropped: number; snapshot: InspectionSnapshot | null }, now = new Date()): Promise<boolean> {
+  async recordReport(sensor: SensorRow, input: { runId: string; seq: number; hello: SensorHello; dropped: number; snapshot: InspectionSnapshot | null }, now = new Date()): Promise<RecordedReport> {
     return this.db.transaction().execute(async (trx) => {
       const inserted = await trx.insertInto('report_receipts').values({ sensor_id: sensor.id, run_id: input.runId, seq: input.seq, received_at: now })
         .onConflict((oc) => oc.doNothing()).returning('seq').executeTakeFirst();
-      if (!inserted) return false;
+      if (!inserted) return { stored: false, flush: null, pendingSince: null };
       await trx.updateTable('sensors').set({
         hostname: input.hello.hostname, sensor_version: input.hello.sensorVersion, dropped: input.dropped, last_report_at: now,
         ...(input.snapshot ? { last_snapshot_at: now } : {}),
       }).where('id', '=', sensor.id).execute();
-      if (input.snapshot) {
-        const takenAt = new Date(input.snapshot.takenAt);
-        await trx.insertInto('host_snapshots').values({
-          sensor_id: sensor.id, server_id: sensor.server_id, taken_at: takenAt, received_at: now, snapshot: json(input.snapshot), evaluation: null,
-        }).onConflict((oc) => oc.column('sensor_id').doUpdateSet((eb) => ({
-          taken_at: eb.ref('excluded.taken_at'), received_at: eb.ref('excluded.received_at'), snapshot: eb.ref('excluded.snapshot'), evaluation: null, evaluated_at: null,
-        })).where('host_snapshots.taken_at', '<=', takenAt)).execute();
-      }
+      if (!input.snapshot) return { stored: true, flush: null, pendingSince: null };
+      return { stored: true, ...(await mergeIntoWindow(trx, sensor, input.snapshot, now)) };
+    });
+  }
+
+  /**
+   * Moves the host's pending window to `snapshot` (what the evaluation and every live view read) and clears the evaluation of the
+   * previous window. False when there is nothing pending.
+   */
+  async promotePending(serverId: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx.selectFrom('host_snapshots').select(['sensor_id', 'pending_window', 'pending_samples', 'snapshot', 'evaluated_at'])
+        .where('server_id', '=', serverId).where('sensor_id', 'in', trx.selectFrom('sensors').select('id').where('revoked_at', 'is', null)).forUpdate().executeTakeFirst();
+      if (!row || row.pending_window === null) return false;
+      await promote(trx, row.sensor_id, row.pending_window as InspectionSnapshot, row.pending_samples, row);
       return true;
     });
+  }
+
+  /** Hosts with a window being collected, with when it started (after a restart their evaluation timers are re-armed from this). */
+  async pendingWindows(): Promise<{ serverId: string; pendingSince: Date }[]> {
+    const rows = await liveSnapshots(this.db).select(['host_snapshots.server_id', 'host_snapshots.pending_since']).where('host_snapshots.pending_since', 'is not', null).execute();
+    return rows.map((r) => ({ serverId: r.server_id, pendingSince: r.pending_since as Date }));
   }
 
   async pruneReceipts(now = new Date()): Promise<number> {

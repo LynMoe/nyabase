@@ -1,6 +1,5 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { isIP } from 'node:net';
+import { readArtifactPrefix } from '../store/artifact-files.js';
 import type { KnowledgeBase } from '../kb/format.js';
 import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 import { InvestigationTool } from './contract.js';
@@ -76,7 +75,7 @@ export async function executeTool(ctx: InvestigationContext, name: string, rawAr
     switch (name) {
       case InvestigationTool.KbSearch: return ok(kbSearch(ctx, str(args.query)));
       case InvestigationTool.BinaryFacts: return ok(binaryFacts(ctx, str(args.sha256)));
-      case InvestigationTool.BinaryStrings: return ok(binaryStrings(ctx, str(args.sha256), str(args.substring)));
+      case InvestigationTool.BinaryStrings: return ok(await binaryStrings(ctx, str(args.sha256), str(args.substring)));
       case InvestigationTool.ProcessDetail: return ok(processDetail(ctx, Number(args.pid)));
       case InvestigationTool.NetnsDetail: return ok(netnsDetail(ctx));
       case InvestigationTool.EndpointLookup: return ok(endpointLookup(ctx, str(args.address)));
@@ -244,25 +243,14 @@ export function* printableStrings(buffer: Buffer): Generator<string> {
   }
 }
 
-function binaryStrings(ctx: InvestigationContext, sha: string, substring: string): unknown {
+async function binaryStrings(ctx: InvestigationContext, sha: string, substring: string): Promise<unknown> {
   if (!/^[0-9a-f]{64}$/i.test(sha)) throw new Error('sha256 must be 64 hex characters');
   if (!ctx.artifactsDir) return { found: false, reason: 'no artifacts available' };
   const needle = literalNeedle(substring);
-  const path = join(ctx.artifactsDir, sha.toLowerCase());
-  let size: number;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return { found: false, reason: 'artifact not present' };
-  }
-  const length = Math.min(size, MAX_ARTIFACT_BYTES);
-  const buffer = Buffer.alloc(length);
-  const fd = openSync(path, 'r');
-  try {
-    readSync(fd, buffer, 0, length, 0);
-  } finally {
-    closeSync(fd);
-  }
+  // Raw or zstd-compressed (decompressed up to the byte limit only).
+  const prefix = await readArtifactPrefix(ctx.artifactsDir, sha.toLowerCase(), MAX_ARTIFACT_BYTES);
+  if (!prefix) return { found: false, reason: 'artifact not present' };
+  const buffer = prefix.buffer;
   const deadline = Date.now() + STRINGS_BUDGET_MS;
   const matches: string[] = [];
   let scanned = 0;
@@ -275,5 +263,5 @@ function binaryStrings(ctx: InvestigationContext, sha: string, substring: string
     }
     if ((scanned & 255) === 0 && Date.now() > deadline) { timedOut = true; break; }
   }
-  return { found: true, scannedStrings: scanned, matches, capped: matches.length >= MAX_STRING_MATCHES, timedOut, truncatedFile: size > length };
+  return { found: true, scannedStrings: scanned, matches, capped: matches.length >= MAX_STRING_MATCHES, timedOut, truncatedFile: prefix.truncated };
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Rng, makeBinary, makeProcess, sha } from '../eval/synthetic-builders.js';
 import { defaultKbDir } from '../kb/default-dir.js';
-import { loadKb, type LoadedKb } from '../kb/load.js';
+import { indexKb, loadKb, type LoadedKb } from '../kb/load.js';
+import type { KbSignature } from '../kb/format.js';
 import type { BinaryVerdict } from '../kb/verdicts.js';
 import { EvidenceSource, type Evidence } from '../model/evidence.js';
 import type { BinaryFacts, ProcessFacts } from '../model/facts.js';
@@ -399,5 +400,75 @@ describe('triage: groups', () => {
     const p = proc({ comm: 'tool', remotes: [out('203.0.113.5', 443)] });
     const [g] = buildGroups({ processes: [p], weakEvidenceOf: () => [], binaries: new Map(), netns: [], isAllowed: () => false });
     expect(g?.triage.status).toBe(TriageStatus.Unclaimed);
+  });
+});
+
+describe('triage: content claims', () => {
+  // facts of a (synthetic) Rust CLI that carries several strings of the Codex CLI: the codex-content signature claims it
+  const codexFacts = (over: Partial<BinaryFacts> = {}): BinaryFacts => makeBinary('x', {
+    rustCrates: ['alloc', 'core', 'std'],
+    notableStrings: ['https://ab.chatgpt.com/otlp/v1/metrics', 'https://github.com/bazelbuild/starlark/blob/master/spec.md', 'https://chatgpt.com/backend-api/'],
+    ...over,
+  });
+  const networked = (over: Partial<ProcessFacts> = {}): ProcessFacts => proc({ comm: 'tool', remotes: [out('203.0.113.5', 443)], ...over });
+
+  it('a clean networked binary whose content matches a claim signature is auto with the family profile', () => {
+    const g = one([networked()], { binary: codexFacts() });
+    expect(g.triage).toMatchObject({ status: TriageStatus.Auto, claim: { source: 'content', category: 'devtools', family: 'ai-coding-agents', confidence: null }, profile: 'category:devtools', flags: [] });
+    expect(g.triage.clues[0]).toBe('二进制内容符合 AI 编程助手（构建信息 / 依赖 / 内嵌字符串）');
+    // the same binary without the strings is unclaimed (nothing says what it is)
+    expect(one([networked()], { binary: makeBinary('x', { rustCrates: ['std'] }) }).triage.status).toBe(TriageStatus.Unclaimed);
+    // too few independent facts: no claim
+    expect(one([networked()], { binary: codexFacts({ notableStrings: ['https://ab.chatgpt.com/otlp/v1/metrics'] }) }).triage.status).toBe(TriageStatus.Unclaimed);
+  });
+
+  it('the family profile applies: its ports open, others do not', () => {
+    expect(one([networked({ remotes: [out('203.0.113.5', 2222)] })], { binary: codexFacts() }).triage.flags.map((f) => f.kind)).toEqual([TriageFlagKind.OutboundPort]);
+  });
+
+  it('red flags still win over a content claim', () => {
+    const exposed = networked({ listening: [listen('0.0.0.0', 8790)] });
+    expect(kinds(one([exposed], { binary: codexFacts() }))).toEqual([TriageFlagKind.ExposedListener]);
+    const strayPort = networked({ remotes: [out('203.0.113.5', 8443)] });
+    expect(one([strayPort], { binary: codexFacts() }).triage.status).toBe(TriageStatus.Flagged);
+    const masquerade = networked({ comm: 'sshd', argv: ['sshd'], exePath: '/home/x/agent' });
+    expect(kinds(one([masquerade], { binary: codexFacts() }))).toContain(TriageFlagKind.Masquerade);
+    const packed = codexFacts({ packer: { upx: true, entropy: 7.5, maxSectionEntropy: 7.5 } });
+    expect(kinds(one([networked()], { binary: packed }))).toEqual([TriageFlagKind.Packed]);
+    expect(one([networked()], { binary: packed }).triage.status).toBe(TriageStatus.Flagged);
+  });
+
+  it('a name or path match alone stays a clue', () => {
+    const named = networked({ comm: 'code-ddc367ed5c', argv: ['/root/.vscode-server/code-ddc367ed5c8d', 'command-shell'], exePath: '/root/.vscode-server/code-ddc367ed5c8d' });
+    const g = one([named], { binary: makeBinary('x', { notableStrings: [] }) });
+    expect(g.triage).toMatchObject({ status: TriageStatus.Unclaimed, claim: { source: 'kb' } });
+  });
+
+  it('a verdict and a confident model suggestion win over a content claim; a confident prohibited model suggestion still flags', () => {
+    const p = networked();
+    const v = one([p], { binary: codexFacts(), verdicts: [verdict(p.exeSha256 as string, { category: 'benign' })] });
+    expect(v.triage.claim).toMatchObject({ source: 'verdict' });
+    const m = one([p], { binary: codexFacts(), verdicts: [modelSays(p, 'sources', 0.9)] });
+    expect(m.triage.claim).toMatchObject({ source: 'model', category: 'sources' });
+    const bad = one([p], { binary: codexFacts(), verdicts: [modelSays(p, 'tunnel', 0.9, 'frp')] });
+    expect(bad.triage.status).toBe(TriageStatus.Flagged);
+    // a weak model suggestion does not displace the content claim
+    expect(one([p], { binary: codexFacts(), verdicts: [modelSays(p, 'sources', 0.3)] }).triage.claim).toMatchObject({ source: 'content' });
+  });
+
+  it('only binary / yara signatures of an allowed category can claim, whatever the stored knowledge base says', () => {
+    const base = loaded.kb.signatures.find((x) => x.id === 'codex-content') as KbSignature;
+    const withSignature = (over: Partial<KbSignature>): LoadedKb =>
+      indexKb({ ...loaded.kb, signatures: [...loaded.kb.signatures.filter((x) => x.id !== 'codex-content'), { ...base, ...over }] });
+    const facts = codexFacts();
+    // a prohibited category: no claim (and its evidence is a red flag)
+    const prohibited = one([networked()], { binary: facts, kb: withSignature({ family: 'frp', category: null }) });
+    expect(prohibited.triage.claim).toBeNull();
+    expect(prohibited.triage.status).toBe(TriageStatus.Flagged);
+    // a process signature that reads names cannot claim
+    const proc1 = one([networked({ comm: 'codexx' })], { binary: makeBinary('x'), kb: withSignature({ kind: 'process', match: "process.comm == 'codexx'" }) });
+    expect(proc1.triage).toMatchObject({ status: TriageStatus.Unclaimed, claim: { source: 'kb' } });
+    // claim off: the same evidence is only a clue
+    expect(one([networked()], { binary: facts, kb: withSignature({ claim: false }) }).triage).toMatchObject({ status: TriageStatus.Unclaimed, claim: { source: 'kb' } });
   });
 });

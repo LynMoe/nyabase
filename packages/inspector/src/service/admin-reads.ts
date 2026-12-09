@@ -57,9 +57,10 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
   const now = (deps.now ?? (() => new Date()))();
   const inventory = await deps.inventory.load();
   const v = new InventoryView(inventory?.inventory ?? null);
-  const [sensors, counts, hosts, pending, plain] = await Promise.all([
+  const [sensors, counts, hosts, pending, plain, artifactTotals, archive] = await Promise.all([
     deps.sensors.list(), deps.findings.activeCounts(), liveSnapshots(deps.db).select('host_snapshots.evaluation').execute(), deps.requests.pendingCount(),
-    new TriageStore(deps.db).counts(triageContext(deps)),
+    new TriageStore(deps.db).counts(triageContext(deps)), deps.binaries.artifactTotals(),
+    deps.archive ? deps.archive.stats().catch(() => null) : Promise.resolve(null),
   ]);
   let workloads = 0;
   let processes = 0;
@@ -79,6 +80,7 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
       workloads, processes, activeFindings: counts.byGrade, prohibitedByCategory: counts.prohibitedByCategory, undecidedBinaries: plain.needed, undecidedOtherGroups: scripts.needed, artifactsPending: pending,
       triage: { needed: plain.needed, awaiting: plain.awaiting, auto: plain.auto, neededScripts: scripts.needed, awaitingScripts: 0, autoScripts: scripts.auto },
     },
+    storage: { archiveBytes: archive?.totalBytes ?? 0, archiveOldestDay: archive?.oldestDay ?? null, artifactsBytes: artifactTotals.stored, artifactsOriginalBytes: artifactTotals.original },
   };
 }
 

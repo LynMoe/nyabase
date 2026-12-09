@@ -17,11 +17,15 @@ import { AdminApi } from './admin-api.js';
 import { AutoInvestigator } from './auto-investigation.js';
 import { AnalysisWorker } from './analysis-worker.js';
 import { DockerAnalyzerRunner, stageYaraRules, type AnalyzerRunner } from './analyzer-runner.js';
+import { ArtifactCompactor } from './artifact-compactor.js';
 import { ArtifactStore } from './artifact-store.js';
+import { RecordsArchive } from './archive-records.js';
+import { ScanArchive } from './archive.js';
 import { requirePublicUrl, type InspectorConfig, type ServiceSecrets } from './config.js';
 import { ControlLink, type ControlLinkOptions } from './control-link.js';
 import { InvestigationWorker } from './investigation-worker.js';
 import { errorText, type Log } from './log.js';
+import type { ScanArchiveSink } from './archive-sink.js';
 import { HostProcessor } from './processing.js';
 import { enforceArtifactCap, reconcileArtifacts } from './retention.js';
 import { SensorApi } from './sensor-api.js';
@@ -29,6 +33,7 @@ import { SensorApi } from './sensor-api.js';
 export const INSPECTOR_VERSION = '0.1.0';
 const STALE_REQUEST_MS = 10 * 60 * 1000;
 const HOUSEKEEPING_MS = 5 * 60 * 1000;
+const ARCHIVE_RETENTION_EVERY_MS = 60 * 60 * 1000;
 
 export interface AppOverrides {
   /** Tests inject a fake analyzer. */
@@ -39,6 +44,8 @@ export interface AppOverrides {
   sensorLimits?: { reportMaxBytes?: number; uploadMaxBytes?: number };
   /** Tests: faster heartbeat / reconnect. */
   linkOptions?: Partial<ControlLinkOptions>;
+  /** Tests: where reports and evaluations go (the real archive sink is wired by default). */
+  archive?: ScanArchiveSink;
 }
 
 /** Everything `inspector serve` runs, wired once; `start` / `stop` are the whole lifecycle. */
@@ -54,6 +61,10 @@ export class InspectorApp {
   readonly inventory: InventoryStore;
   readonly investigations: InvestigationStore;
   readonly artifacts: ArtifactStore;
+  /** The compressed scan archive; null when `archive.enabled` is false. */
+  readonly archive: ScanArchive | null;
+  private readonly records: RecordsArchive | null;
+  private readonly compactor: ArtifactCompactor;
   readonly processor: HostProcessor;
   readonly analysis: AnalysisWorker;
   private readonly runner: AnalyzerRunner;
@@ -61,6 +72,7 @@ export class InspectorApp {
   readonly admin: AdminApi;
   readonly link: ControlLink | null;
   readonly investigationWorker: InvestigationWorker | null;
+  private lastArchiveRetention = 0;
   private housekeeping: NodeJS.Timeout | null = null;
   private housekeepingRun: Promise<void> = Promise.resolve();
 
@@ -77,15 +89,20 @@ export class InspectorApp {
     this.inventory = new InventoryStore(this.db);
     this.investigations = new InvestigationStore(this.db);
     this.artifacts = new ArtifactStore(config.dataDir);
+    const archiveDir = join(config.dataDir, 'archive');
+    this.archive = config.archive.enabled ? new ScanArchive({ dir: archiveDir, log, retention: config.archive, ...(overrides.now ? { now: overrides.now } : {}) }) : null;
+    this.records = config.archive.enabled ? new RecordsArchive(archiveDir) : null;
     const adminLog = new AdminLog(this.db);
     const now = overrides.now;
 
     this.processor = new HostProcessor({
-      db: this.db, kb: this.kb, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests, inventory: this.inventory,
+      db: this.db, kb: this.kb, sensors: this.sensors, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests, inventory: this.inventory,
+      evaluationIntervalSeconds: config.evaluation.intervalSeconds,
       log, maxArtifactBytes: config.analyzer.maxArtifactBytes, maxStoredBytes: config.artifacts.maxBytes, triage: config.triage, ...(now ? { now } : {}),
+      ...(overrides.archive ?? this.archive ? { archive: (overrides.archive ?? this.archive) as ScanArchiveSink } : {}),
     });
     this.runner = overrides.analyzer ?? new DockerAnalyzerRunner({
-      docker: config.analyzer.docker, image: config.analyzer.image, scratchDir: this.artifacts.tmpDir,
+      docker: config.analyzer.docker, image: config.analyzer.image, scratchDir: this.artifacts.analyzeDir, stage: (item, target) => this.artifacts.stage(item.sha256, target),
       yaraDir: stageYaraRules(join(config.kbDir, 'yara'), config.dataDir),
       timeoutMs: config.analyzer.batchTimeoutSeconds * 1000,
     });
@@ -93,6 +110,7 @@ export class InspectorApp {
       binaries: this.binaries, artifacts: this.artifacts, runner: this.runner, log, ...(now ? { now } : {}),
       onFacts: (shas) => this.processor.scheduleForBinaries(shas),
     });
+    this.compactor = new ArtifactCompactor({ artifacts: this.artifacts, binaries: this.binaries, isBusy: () => this.analysis.busy, log });
 
     this.investigationWorker = this.makeInvestigationWorker(overrides.chatClient);
     const { model } = config;
@@ -102,7 +120,7 @@ export class InspectorApp {
     }
     this.admin = new AdminApi({
       db: this.db, kb: this.kb, sensors: this.sensors, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests,
-      inventory: this.inventory, investigations: this.investigations, adminLog, artifacts: this.artifacts, processor: this.processor, log, publicUrl,
+      inventory: this.inventory, investigations: this.investigations, adminLog, artifacts: this.artifacts, archive: this.archive, processor: this.processor, log, publicUrl,
       onReanalysisQueued: () => this.analysis.wake(),
       autoModel: this.investigationWorker && model.autoInvestigate && model.name ? model.name : null,
       intervalSeconds: config.sensor.intervalSeconds, onInvestigationQueued: () => this.investigationWorker?.wake(), ...(now ? { now } : {}),
@@ -110,7 +128,7 @@ export class InspectorApp {
     this.sensorApi = new SensorApi({
       sensors: this.sensors, requests: this.requests, binaries: this.binaries, artifacts: this.artifacts, log,
       intervalSeconds: config.sensor.intervalSeconds, pendingIntervalSeconds: config.sensor.pendingIntervalSeconds, maxArtifactBytes: config.analyzer.maxArtifactBytes,
-      onSnapshot: (serverId) => this.processor.schedule(serverId),
+      onSnapshot: (sample) => this.processor.onReport(sample),
       onArtifacts: () => {
         this.analysis.wake();
         this.queueHousekeeping();
@@ -158,9 +176,16 @@ export class InspectorApp {
         for (const request of stale) await this.binaries.fetchFailed(request.items.map((i) => i.sha256), 'the sensor did not answer the request', now);
         await enforceArtifactCap(this.binaries, this.artifacts, this.config.artifacts.maxBytes, this.log, this.analysis.analyzerVersion);
         await this.sensors.pruneReceipts(now);
-        await this.findings.pruneInactive(now);
-        const pruned = await pruneOld(this.db, now);
+        // Rows are archived (compressed) before they are deleted; a failing archive skips that deletion this round.
+        await this.findings.pruneInactive(now, this.records ?? undefined).catch((error: unknown) => this.log(`pruning findings skipped: ${errorText(error)}`));
+        const pruned = await pruneOld(this.db, now, this.records ?? undefined);
+        for (const failure of pruned.archiveFailures) this.log(`pruning ${failure.type} rows skipped, archiving failed: ${failure.error}`);
         for (const sha of pruned.binariesWithArtifact) await this.artifacts.remove(sha);
+        if (this.archive && now.getTime() - this.lastArchiveRetention >= ARCHIVE_RETENTION_EVERY_MS) {
+          this.lastArchiveRetention = now.getTime();
+          await this.archive.enforceRetention();
+        }
+        this.compactor.wake();
       } catch (error) {
         this.log(`housekeeping failed: ${errorText(error)}`);
       }
@@ -172,6 +197,7 @@ export class InspectorApp {
     await this.analysis.idle();
     await this.processor.idle();
     await this.housekeepingRun;
+    await this.archive?.idle();
   }
 
   /** Migrates, recovers, starts the sensor API and the control link; returns the sensor API port. */
@@ -188,7 +214,10 @@ export class InspectorApp {
     this.log(`sensor API listening on ${address.address}:${address.port} (plain HTTP; terminate TLS in front)`);
     // Snapshots stored but not evaluated (a crash between the two) and artifacts stored but not analyzed.
     for (const row of await liveSnapshots(this.db).select('host_snapshots.server_id').where('host_snapshots.evaluated_at', 'is', null).execute()) this.processor.schedule(row.server_id);
+    // Windows being collected when the process stopped: their evaluation timers start again from the stored start time.
+    await this.processor.resume();
     this.analysis.wake();
+    this.compactor.wake();
     this.investigationWorker?.wake();
     this.link?.start();
     this.housekeeping = setInterval(() => this.queueHousekeeping(), HOUSEKEEPING_MS);
@@ -204,8 +233,10 @@ export class InspectorApp {
     await this.sensorApi.close();
     await this.processor.stop();
     await this.analysis.stop();
+    await this.compactor.stop();
     await this.investigationWorker?.stop();
     await this.housekeepingRun;
+    await this.archive?.close();
     await this.db.destroy();
   }
 }

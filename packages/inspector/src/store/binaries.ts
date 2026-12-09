@@ -125,6 +125,26 @@ export class BinaryStore {
     });
   }
 
+  /**
+   * Records that these executables are running now (first / last seen, size) without touching `binary_hosts` or the aggregates:
+   * the per-report artifact step needs the rows to exist before the host's next evaluation.
+   */
+  async touchSeen(seen: readonly { sha256: string; size: number | null }[], now: Date): Promise<void> {
+    for (const part of chunks(seen)) {
+      await this.db.insertInto('binaries').values(part.map((s) => ({ sha256: s.sha256, first_seen_at: now, last_seen_at: now, size_bytes: s.size })))
+        .onConflict((oc) => oc.column('sha256').doUpdateSet((eb) => ({ last_seen_at: eb.ref('excluded.last_seen_at'), size_bytes: eb.fn.coalesce('excluded.size_bytes', 'binaries.size_bytes') }))).execute();
+    }
+  }
+
+  /** Which of `shas` have analyzed facts (without loading them). */
+  async analyzedShas(shas: readonly string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const part of chunks(shas)) {
+      for (const row of await this.db.selectFrom('binaries').select('sha256').where('sha256', 'in', part).where('facts_state', '=', 'analyzed').execute()) out.add(row.sha256);
+    }
+    return out;
+  }
+
   async get(sha256: string): Promise<BinaryRow | null> {
     return (await this.db.selectFrom('binaries').selectAll().where('sha256', '=', sha256).executeTakeFirst()) ?? null;
   }
@@ -177,10 +197,11 @@ export class BinaryStore {
     return gaveUp;
   }
 
-  async storeArtifact(sha256: string, size: number, now: Date): Promise<void> {
-    await this.db.updateTable('binaries').set({ artifact_size: size, artifact_last_used_at: now, facts_state: 'pending', facts_state_at: now, facts_error: null, analysis_batch_failures: 0, analysis_solo_failures: 0, analysis_failed: false })
+  /** `storedBytes`: what the file takes on disk when it was stored compressed (null: raw). */
+  async storeArtifact(sha256: string, size: number, now: Date, storedBytes: number | null = null): Promise<void> {
+    await this.db.updateTable('binaries').set({ artifact_size: size, artifact_stored_bytes: storedBytes, artifact_last_used_at: now, facts_state: 'pending', facts_state_at: now, facts_error: null, analysis_batch_failures: 0, analysis_solo_failures: 0, analysis_failed: false })
       .where('sha256', '=', sha256).where('facts_state', '!=', 'analyzed').execute();
-    await this.db.updateTable('binaries').set({ artifact_size: size, artifact_last_used_at: now }).where('sha256', '=', sha256).where('facts_state', '=', 'analyzed').execute();
+    await this.db.updateTable('binaries').set({ artifact_size: size, artifact_stored_bytes: storedBytes, artifact_last_used_at: now }).where('sha256', '=', sha256).where('facts_state', '=', 'analyzed').execute();
   }
 
   /** Binaries with an artifact on disk and no facts yet: the analyzer's queue. */
@@ -250,7 +271,7 @@ export class BinaryStore {
 
   /** Stored artifacts still waiting for analysis (eviction never touches them, so they must not pile up beyond the cap). */
   async pendingArtifactBytes(): Promise<number> {
-    const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.coalesce(eb.fn.sum<number>('artifact_size'), eb.val(0)).as('total'))
+    const row = await this.db.selectFrom('binaries').select(sql<string>`coalesce(sum(coalesce(artifact_stored_bytes, artifact_size)), 0)`.as('total'))
       .where('artifact_size', 'is not', null).where('facts_state', '=', 'pending').executeTakeFirst();
     return Number(row?.total ?? 0);
   }
@@ -325,27 +346,47 @@ export class BinaryStore {
     return out;
   }
 
+  /** Bytes the stored artifacts take on disk (the cap counts these). */
   async artifactBytes(): Promise<number> {
-    const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.coalesce(eb.fn.sum<number>('artifact_size'), eb.val(0)).as('total')).where('artifact_size', 'is not', null).executeTakeFirst();
+    const row = await this.db.selectFrom('binaries').select(sql<string>`coalesce(sum(coalesce(artifact_stored_bytes, artifact_size)), 0)`.as('total')).where('artifact_size', 'is not', null).executeTakeFirst();
     return Number(row?.total ?? 0);
+  }
+
+  /** On disk and as uploaded, for the overview. */
+  async artifactTotals(): Promise<{ stored: number; original: number }> {
+    const row = await this.db.selectFrom('binaries')
+      .select([sql<string>`coalesce(sum(coalesce(artifact_stored_bytes, artifact_size)), 0)`.as('stored'), sql<string>`coalesce(sum(artifact_size), 0)`.as('original')])
+      .where('artifact_size', 'is not', null).executeTakeFirst();
+    return { stored: Number(row?.stored ?? 0), original: Number(row?.original ?? 0) };
+  }
+
+  /** Records that the artifact now takes `storedBytes` on disk (compressed), or null when it is raw again. */
+  async setArtifactStoredBytes(sha256: string, storedBytes: number | null): Promise<void> {
+    await this.db.updateTable('binaries').set({ artifact_stored_bytes: storedBytes }).where('sha256', '=', sha256).where('artifact_size', 'is not', null).execute();
   }
 
   /** Stored artifacts that may be evicted (their facts are in, or they are not wanted): those not due for re-analysis first, least recently seen first. */
   async evictionCandidates(analyzerVersion: string | null = null): Promise<{ sha256: string; size: number }[]> {
-    let query = this.db.selectFrom('binaries').select(['sha256', 'artifact_size']).where('artifact_size', 'is not', null).where('facts_state', '!=', 'pending');
+    let query = this.db.selectFrom('binaries').select(['sha256', 'artifact_size', 'artifact_stored_bytes']).where('artifact_size', 'is not', null).where('facts_state', '!=', 'pending');
     // Binaries waiting for their re-analysis go last: evicting one would leave its old facts in place for good.
     if (analyzerVersion !== null) query = query.orderBy((eb) => eb.case().when(reanalysisDue(eb, analyzerVersion)).then(1).else(0).end());
     const rows = await query.orderBy('last_seen_at').execute();
-    return rows.map((r) => ({ sha256: r.sha256, size: r.artifact_size ?? 0 }));
+    return rows.map((r) => ({ sha256: r.sha256, size: r.artifact_stored_bytes ?? r.artifact_size ?? 0 }));
   }
 
   async clearArtifact(sha256: string): Promise<void> {
-    await this.db.updateTable('binaries').set({ artifact_size: null }).where('sha256', '=', sha256).execute();
+    await this.db.updateTable('binaries').set({ artifact_size: null, artifact_stored_bytes: null }).where('sha256', '=', sha256).execute();
   }
 
   /** Every sha256 with an artifact recorded (for reconciling the data directory). */
   async artifactShas(): Promise<Set<string>> {
     return new Set((await this.db.selectFrom('binaries').select('sha256').where('artifact_size', 'is not', null).execute()).map((r) => r.sha256));
+  }
+
+  /** Every artifact recorded, with the bytes recorded as stored on disk (null: recorded as raw). */
+  async artifactRecords(): Promise<Map<string, number | null>> {
+    const rows = await this.db.selectFrom('binaries').select(['sha256', 'artifact_stored_bytes']).where('artifact_size', 'is not', null).execute();
+    return new Map(rows.map((r) => [r.sha256, r.artifact_stored_bytes]));
   }
 
   /**

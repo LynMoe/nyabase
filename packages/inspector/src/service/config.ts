@@ -13,6 +13,8 @@ import { DEFAULT_INTERNAL_NETWORKS, parseCidr } from '../pipeline/peer-directory
  */
 
 const GIB = 1024 ** 3;
+const ARCHIVE_RETENTION_DAYS = 365;
+const ARCHIVE_MAX_BYTES = 20 * GIB;
 
 const zCidr = z.string().refine((text) => parseCidr(text) !== null, { message: 'not an IPv4 address or CIDR' });
 
@@ -47,9 +49,25 @@ export const zInspectorConfig = z.object({
     /** Cadence while artifact requests are pending. */
     pendingIntervalSeconds: z.number().int().min(10).max(3600).default(10),
   }).default({ intervalSeconds: 60, pendingIntervalSeconds: 10 }),
+  /**
+   * Evaluation windows: a host is evaluated at most once per `intervalSeconds` on the merge of every report received since its previous
+   * evaluation (nothing a report saw is lost). 0 = evaluate every report.
+   */
+  evaluation: z.object({
+    intervalSeconds: z.number().int().min(0).max(3600).default(300),
+  }).default({ intervalSeconds: 300 }),
   artifacts: z.object({
+    /** Cap on the bytes the stored executables take on disk (compressed). */
     maxBytes: z.number().int().positive().default(20 * GIB),
   }).default({ maxBytes: 20 * GIB }),
+  /** Compressed archive of every report and evaluation, and of pruned records (see README, "Archive"). */
+  archive: z.object({
+    enabled: z.boolean().default(true),
+    /** Days kept; whole days are removed oldest first. */
+    retentionDays: z.number().int().min(1).max(3650).default(ARCHIVE_RETENTION_DAYS),
+    /** Cap on the archive's size on disk; the oldest days go first when it is exceeded. */
+    maxBytes: z.number().int().positive().default(ARCHIVE_MAX_BYTES),
+  }).default({ enabled: true, retentionDays: ARCHIVE_RETENTION_DAYS, maxBytes: ARCHIVE_MAX_BYTES }),
   model: z.object({
     enabled: z.boolean().default(false),
     /** An env file with LITELLM_BASE_URL / LITELLM_API_KEY (see src/llm/env.ts). */

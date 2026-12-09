@@ -57,8 +57,12 @@ export interface TriageFlag {
 export interface TriageClaim {
   category: string;
   family: string | null;
-  /** `verdict` = image / human verdict on the binary, `model` = model suggestion, `kb` = a knowledge-base path or name signature (a clue only: never enough alone). */
-  source: 'verdict' | 'model' | 'kb';
+  /**
+   * `verdict` = image / human verdict on the binary, `model` = model suggestion, `content` = a `claim: true` knowledge-base signature
+   * that matched the binary's own content (build info, crates, embedded strings), `kb` = a knowledge-base path or name signature
+   * (a clue only: never enough alone).
+   */
+  source: 'verdict' | 'model' | 'content' | 'kb';
   /** Model confidence when source = model. */
   confidence: number | null;
 }

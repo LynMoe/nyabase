@@ -28,11 +28,13 @@ describe('artifact ingestion', () => {
       { name: 'errors.json', data: Buffer.from('[{"pid":1,"error":"gone"}]') },
     ]));
     const result = await s.ingestTar(tar, new Set([sha256(good), sha256('claimed'), sha256('absent')]), 1024);
-    expect(result.stored).toEqual([{ sha256: sha256(good), size: good.length }]);
+    expect(result.stored).toEqual([{ sha256: sha256(good), size: good.length, storedBytes: statSync(`${s.pathOf(sha256(good))}.zst`).size }]);
     expect(result.missing.sort()).toEqual([sha256('absent'), sha256('claimed')].sort());
     expect(result.errors).toEqual([{ pid: 1, error: 'gone' }]);
-    expect(readFileSync(s.pathOf(sha256(good)))).toEqual(good);
-    expect(statSync(s.pathOf(sha256(good))).mode & 0o777).toBe(0o644);
+    // Stored compressed; reading goes through the decompressor.
+    expect(existsSync(s.pathOf(sha256(good)))).toBe(false);
+    expect((await s.readPrefix(sha256(good), 1000))?.buffer).toEqual(good);
+    expect(statSync(`${s.pathOf(sha256(good))}.zst`).mode & 0o777).toBe(0o644);
     expect(await s.has(sha256(unrequested))).toBe(false);
     expect(await s.has(sha256('claimed'))).toBe(false);
   });

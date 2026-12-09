@@ -13,6 +13,7 @@ import type { SensorRow, SensorStore } from '../store/sensors.js';
 import type { ArtifactStore } from './artifact-store.js';
 import { HttpError, bearerOf, readJsonBody, saveBody, sendError, sendJson, sendNoContent } from './http-util.js';
 import { errorText, type Log } from './log.js';
+import type { ReportedSample } from './processing.js';
 
 /*
  * The sensor-facing HTTP API (common/src/protocol/inspection-sensor.ts). Plain HTTP: TLS is
@@ -31,8 +32,8 @@ export interface SensorApiDeps {
   maxArtifactBytes: number;
   reportMaxBytes?: number;
   uploadMaxBytes?: number;
-  /** A snapshot was stored for this server: evaluate it. */
-  onSnapshot: (serverId: string) => void;
+  /** A snapshot was stored (merged into the host's evaluation window) for this server. */
+  onSnapshot: (sample: ReportedSample) => void;
   /** Artifacts were stored: wake the analyzer and the retention sweep. */
   onArtifacts: () => void;
   now?: () => Date;
@@ -118,9 +119,12 @@ export class SensorApi {
   private async report(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const sensor = await this.authenticate(req);
     const report = parse(zSensorReport, await readJsonBody(req, this.deps.reportMaxBytes ?? INSPECTION_SENSOR_REPORT_MAX_BYTES));
-    const stored = await this.deps.sensors.recordReport(sensor, report, this.now());
-    // A retried report was stored the first time: answer it the same way, without evaluating it again.
-    if (stored && report.snapshot) this.deps.onSnapshot(sensor.server_id);
+    const receivedAt = this.now();
+    const recorded = await this.deps.sensors.recordReport(sensor, report, receivedAt);
+    // A retried report was stored the first time: answer it the same way, without handling it again.
+    if (recorded.stored && report.snapshot) {
+      this.deps.onSnapshot({ serverId: sensor.server_id, sensorId: sensor.id, snapshot: report.snapshot, receivedAt, flush: recorded.flush, pendingSince: recorded.pendingSince });
+    }
     const requests = await this.deps.requests.pendingFor(sensor.id);
     const body: SensorReportResponse = {
       requests,
@@ -149,7 +153,7 @@ export class SensorApi {
         throw new HttpError(400, 'BAD_TAR', `cannot read the upload: ${errorText(error)}`);
       }
       const now = this.now();
-      for (const item of ingested.stored) await this.deps.binaries.storeArtifact(item.sha256, item.size, now);
+      for (const item of ingested.stored) await this.deps.binaries.storeArtifact(item.sha256, item.size, now, item.storedBytes);
       if (ingested.missing.length > 0) {
         const reason = ingested.errors && ingested.errors.length > 0 ? `sensor: ${JSON.stringify(ingested.errors).slice(0, 300)}` : 'not delivered by the sensor';
         await this.deps.binaries.fetchFailed(ingested.missing, reason, now);

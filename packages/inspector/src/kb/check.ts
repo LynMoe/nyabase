@@ -167,8 +167,36 @@ export function familyCategoryProblems(kb: KnowledgeBase): string[] {
   return problems;
 }
 
+/** Accessors of process / path / argv data (chosen by the user): a content claim may not read them. */
+const NON_CONTENT_ACCESSORS = /\b(process|procNames|sshOpts|autosshOpts|optTokens|exePath|exeSha256|scriptPath|argv|comm|ancestry|libraries|netns|endpoint|listening|remotes)\b/;
+
+/**
+ * `claim: true` makes a match count as triage's claim that the binary is a family of an allowed category (pipeline/triage.ts).
+ * Names, paths and argv are the user's, so a claim may only come from the binary's own content: a `binary` / `yara` signature (its
+ * subject is the binary and its context holds nothing else), of an allowed non-prohibited category, whose CEL does not name any
+ * process / path / argv accessor, with at least one negative test (a claim that nothing contradicts is not checked).
+ */
+export function claimProblems(kb: KnowledgeBase): string[] {
+  const categories = new Map(kb.categories.map((c) => [c.id, c]));
+  const families = new Map(kb.families.map((f) => [f.id, f]));
+  const problems: string[] = [];
+  for (const s of kb.signatures) {
+    if (!s.claim) continue;
+    const at = `signature ${s.id}: claim`;
+    if (s.kind !== 'binary' && s.kind !== 'yara') problems.push(`${at} needs kind binary or yara (the subject must be the binary), got ${s.kind}`);
+    const categoryId = s.category ?? families.get(s.family ?? '')?.category ?? null;
+    const category = categoryId === null ? undefined : categories.get(categoryId);
+    if (!category?.allowed) problems.push(`${at} is only for allowed categories (got ${categoryId ?? 'none'})`);
+    if (s.kind === 'binary' && NON_CONTENT_ACCESSORS.test(s.match.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''"))) {
+      problems.push(`${at} reads process / path / argv data; only binary.* content may be read`);
+    }
+    if (s.tests.negative.length === 0) problems.push(`${at} needs at least one negative test`);
+  }
+  return problems;
+}
+
 export function checkKb(kb: KnowledgeBase): KbCheckResult {
-  const problems = [...referenceProblems(kb), ...allowedGradeProblems(kb), ...familyCategoryProblems(kb), ...hostileTimingProblems(kb.signatures, (process) => completeContext('process', { process, binary: null }))];
+  const problems = [...referenceProblems(kb), ...allowedGradeProblems(kb), ...claimProblems(kb), ...familyCategoryProblems(kb), ...hostileTimingProblems(kb.signatures, (process) => completeContext('process', { process, binary: null }))];
   const rules = yaraRuleNames(kb.yara);
   let tests = 0;
   for (const signature of kb.signatures) tests += checkSignature(signature, rules, problems);

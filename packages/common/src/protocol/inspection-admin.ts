@@ -143,6 +143,16 @@ export interface InspectionOverviewDto {
       autoScripts: number;
     };
   };
+  /** What is kept on disk (the 「留存」 card). */
+  storage: {
+    /** The compressed scan archive (reports, evaluations, pruned records); 0 when archiving is off. */
+    archiveBytes: number;
+    /** The oldest UTC day (YYYY-MM-DD) in the archive; null when it is empty. */
+    archiveOldestDay: string | null;
+    /** Stored executables: bytes on disk (compressed) and as uploaded. */
+    artifactsBytes: number;
+    artifactsOriginalBytes: number;
+  };
 }
 
 /** A workload as the inventory knows it; null fields when the container is unknown or gone. */
@@ -211,6 +221,8 @@ export interface InspectionProcessDto {
   listening: string[];
   /** "tcp 203.0.113.5:443 ESTABLISHED" */
   remotes: string[];
+  /** The process ended during the evaluation window (seen in an earlier report, not in the newest). Absent = running. */
+  exited?: boolean;
 }
 
 export interface InspectionFindingDetailDto extends InspectionFindingDto {
@@ -244,11 +256,11 @@ export interface InspectionBinaryFactsSummaryDto {
   incomplete?: string[];
 }
 
-/** What a group claims to be: `verdict` = image / human verdict, `model` = model suggestion, `kb` = a path / name signature (a clue only). */
+/** What a group claims to be: `verdict` = image / human verdict, `model` = model suggestion, `content` = a knowledge-base signature on the binary's own content, `kb` = a path / name signature (a clue only). */
 export interface InspectionTriageClaimDto {
   category: string;
   family: string | null;
-  source: 'verdict' | 'model' | 'kb';
+  source: 'verdict' | 'model' | 'content' | 'kb';
   confidence: number | null;
 }
 
@@ -358,6 +370,12 @@ export interface InspectionStatsDayDto {
   /** Investigations finished that day; `auto` = queued by the service itself. Failures that ended without a model call (binary gone, decided meanwhile) are not counted. */
   investigationsDone: { auto: number; manual: number };
   investigationsFailed: { auto: number; manual: number };
+  /**
+   * Model tokens spent by investigations finished that day (summed from their traces, quiet ones included), and how many
+   * investigations made at least one model request. `cached` is the part of `prompt` the gateway served from its prefix cache;
+   * traces stored before it was recorded count 0, so older days under-report it.
+   */
+  modelTokens: { prompt: number; cached: number; completion: number; investigations: number };
   /** Findings first seen that day by grade (plainly allowed categories left out; findings inactive for 30 days are pruned, so old days may under-count). */
   newFindings: Record<InspectionGrade, number>;
 }

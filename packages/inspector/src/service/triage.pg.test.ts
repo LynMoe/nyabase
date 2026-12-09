@@ -310,7 +310,7 @@ describe.skipIf(!TEST_DATABASE_URL)('migration 000004', () => {
     try {
       const before = mkdtempSync(join(tmpdir(), 'inspector-migrations-'));
       mkdirSync(before, { recursive: true });
-      for (const file of readdirSync(defaultMigrationsDir()).filter((name) => !name.startsWith('000004_'))) cpSync(join(defaultMigrationsDir(), file), join(before, file));
+      for (const file of readdirSync(defaultMigrationsDir()).filter((name) => !name.startsWith('000004_') && !name.startsWith('000005_'))) cpSync(join(defaultMigrationsDir(), file), join(before, file));
       expect((await runMigrations(pool, before)).map((m) => m.version)).toEqual(['000001', '000002', '000003']);
       const insert = async (n: number, by: string, note: string): Promise<void> => {
         await pool.query(`INSERT INTO verdicts (sha256, category, by, producer, explains_process, note, at) VALUES ($1, 'tunnel', $2, 'p', false, $3, now())`, [sha(n), by, note]);
@@ -322,7 +322,7 @@ describe.skipIf(!TEST_DATABASE_URL)('migration 000004', () => {
       await insert(5, 'human', 'a person wrote (confidence 0.5)');
       await insert(6, 'model', 'x (confidence 1.5)');
       await insert(7, 'model', 'a (confidence 0.2) in the middle (confidence 0.8)');
-      expect((await runMigrations(pool)).map((m) => m.version)).toEqual(['000004']);
+      expect((await runMigrations(pool)).map((m) => m.version)).toEqual(['000004', '000005']);
       const rows = await pool.query<{ sha256: string; confidence: number | null }>('SELECT sha256, confidence FROM verdicts ORDER BY sha256');
       expect(rows.rows.map((r) => r.confidence)).toEqual([0.9, 1, 0.75, null, null, null, 0.8]);
       const reasons = await pool.query<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE (table_name, column_name) IN (('investigations', 'reason'), ('binaries', 'flagged_since'))`);

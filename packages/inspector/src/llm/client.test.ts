@@ -14,12 +14,12 @@ const request = { model: 'm', messages: [{ role: 'user' as const, content: 'hi' 
 describe('ChatClient', () => {
   it('sends auth, temperature 0 and counts usage including reasoning', async () => {
     server = await startMockServer(() => ({
-      body: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 11, completion_tokens: 7, completion_tokens_details: { reasoning_tokens: 4 } } },
+      body: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 11, prompt_tokens_details: { cached_tokens: 8 }, completion_tokens: 7, completion_tokens_details: { reasoning_tokens: 4 } } },
     }));
     const client = new ChatClient({ baseUrl: server.baseUrl, apiKey: 'sekret' });
     const result = await client.chat(request);
     expect(result.message.content).toBe('ok');
-    expect(result.usage).toEqual({ promptTokens: 11, completionTokens: 7, reasoningTokens: 4 });
+    expect(result.usage).toEqual({ promptTokens: 11, cachedTokens: 8, completionTokens: 7, reasoningTokens: 4 });
     expect(server.requests[0]!.authorization).toBe('Bearer sekret');
     expect(server.requests[0]!.body.temperature).toBe(0);
   });

@@ -83,6 +83,12 @@ export const zKbSignature = z.object({
   /** One line for evidence `detail`; `{…}` placeholders are CEL expressions over the same context. */
   detail: z.string(),
   enabled: z.boolean().default(true),
+  /**
+   * A content claim: a match counts as triage's claim that the binary is this (allowed) family, like a confident model suggestion.
+   * Only for `binary` / `yara` signatures of an allowed category that read nothing but the binary's own content (kb-check enforces it);
+   * names and paths never claim. Findings and fusion ignore the flag (a content claim is not identity).
+   */
+  claim: z.boolean().default(false),
   /** Contexts the signature must match / must not match; checked before every KB release. */
   tests: z.object({
     positive: z.array(z.record(z.string(), z.unknown())).min(1),

@@ -59,6 +59,7 @@ backend: { url: "ws://$E2E_LISTEN_HOST:$E2E_BACKEND_PORT/ws/inspector" }
 dataDir: $RUN_DIR/inspector-data
 analyzer: { image: "nyabase-analyzer:e2e", docker: docker }
 sensor: { intervalSeconds: ${E2E_SENSOR_INTERVAL:-10}, pendingIntervalSeconds: 10 }
+evaluation: { intervalSeconds: 0 }
 YAML
 }
 

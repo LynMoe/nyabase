@@ -14,6 +14,15 @@ function process(argv: string[]): InspectionProcessDto {
   };
 }
 
+describe('ProcessCard exited mark', () => {
+  it('shows 已退出 only for a process that ended inside the evaluation window', () => {
+    const { rerender } = render(<ProcessCard process={process(['sh'])} />);
+    expect(screen.queryByTestId('process-exited')).toBeNull();
+    rerender(<ProcessCard process={{ ...process(['sh']), exited: true }} />);
+    expect(screen.getByTestId('process-exited').textContent).toBe('已退出');
+  });
+});
+
 describe('ArgvText', () => {
   it('renders a hostile argv as text, never as markup', () => {
     const { container } = render(<ProcessCard process={process(['sh', '-c', hostile])} />);

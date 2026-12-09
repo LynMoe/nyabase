@@ -280,8 +280,8 @@ describe.skipIf(!TEST_DATABASE_URL)('undecided counts, facts state and stats', (
     await verdict(c, 'benign', 'human', '2026-12-07T10:00:00Z');
     await verdict(c, 'tunnel', 'model', '2026-12-07T10:01:00Z');
     await t.app.db.insertInto('investigations').values([
-      { sha256: a, state: 'done', requested_by: 'auto', created_at: at('2026-12-07T17:00:00Z'), finished_at: at('2026-12-07T17:05:00Z') },
-      { sha256: b, state: 'failed', requested_by: 'auto', created_at: at('2026-12-07T17:00:00Z'), finished_at: at('2026-12-07T17:06:00Z') },
+      { sha256: a, state: 'done', requested_by: 'auto', created_at: at('2026-12-07T17:00:00Z'), finished_at: at('2026-12-07T17:05:00Z'), trace: JSON.stringify({ promptTokens: 1000, cachedTokens: 600, completionTokens: 50 }) },
+      { sha256: b, state: 'failed', requested_by: 'auto', created_at: at('2026-12-07T17:00:00Z'), finished_at: at('2026-12-07T17:06:00Z'), trace: JSON.stringify({ promptTokens: 200, completionTokens: 5 }) },
       { sha256: c, state: 'done', requested_by: 'root', created_at: at('2026-12-07T10:00:00Z'), finished_at: at('2026-12-07T10:05:00Z') },
     ]).execute();
     await t.app.db.deleteFrom('findings').execute();
@@ -305,7 +305,9 @@ describe.skipIf(!TEST_DATABASE_URL)('undecided counts, facts state and stats', (
     expect(d7).toMatchObject({ newBinaries: 2, newBinariesDecidedByImage: 1, newBinariesDecidedByHuman: 1, newBinariesUndecided: 0, humanVerdicts: 1,
       investigationsDone: { auto: 0, manual: 1 }, newFindings: { definite: 0, strong: 0, weak: 1 } });
     expect(d8).toMatchObject({ newBinaries: 1, newBinariesDecidedByHuman: 1, newBinariesUndecided: 0, humanVerdicts: 1,
-      investigationsDone: { auto: 1, manual: 0 }, investigationsFailed: { auto: 1, manual: 0 }, newFindings: { definite: 1, strong: 0, weak: 0 } });
+      investigationsDone: { auto: 1, manual: 0 }, investigationsFailed: { auto: 1, manual: 0 }, newFindings: { definite: 1, strong: 0, weak: 0 },
+      modelTokens: { prompt: 1200, cached: 600, completion: 55, investigations: 2 } });
+    expect(d7?.modelTokens).toEqual({ prompt: 0, cached: 0, completion: 0, investigations: 0 });
     // a: human tunnel = model tunnel; c: human benign vs model tunnel.
     expect(stats.modelAgreement).toEqual({ compared: 2, exactMatches: 1, exactRate: 0.5, allowedComparable: 2, allowedAgreements: 1, allowedRate: 0.5 });
     expect((await ask<InspectionStatsDto>(t, 'GET', '/stats', userAdmin)).body.days).toBe(14);

@@ -30,7 +30,7 @@ export const InvestigationTool = {
 export type InvestigationTool = typeof InvestigationTool[keyof typeof InvestigationTool];
 
 /** Bounds for one investigation. */
-export const INVESTIGATION_MAX_TOOL_CALLS = 8;
+export const INVESTIGATION_MAX_TOOL_CALLS = 4;
 export const INVESTIGATION_MAX_SECONDS = 120;
 
 /**

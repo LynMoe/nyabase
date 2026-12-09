@@ -43,6 +43,7 @@ export function ProcessCard({ process }: { process: InspectionProcessDto }) {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="font-mono text-sm font-medium">{process.comm}</span>
         <span className="text-xs text-muted-foreground">pid {process.pid} · uid {process.uid}</span>
+        {process.exited ? <Badge variant="outline" className="font-normal" data-testid="process-exited">已退出</Badge> : null}
         <span className="text-xs text-muted-foreground">
           CPU {Math.round(process.cpuSeconds)} 秒 · 内存 {formatBytes(process.rssBytes)}
         </span>

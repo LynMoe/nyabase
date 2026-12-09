@@ -13,6 +13,7 @@ import {
 import {
   buildSystemPrompt, buildUserMessage, FINAL_ANSWER_REQUEST, repairMessage, verdictJsonSchema,
 } from './prompt.js';
+import { capBundle, prefetchBinaryEvidence, type EvidenceBundle } from './bundle.js';
 import { executeTool, TOOL_DEFINITIONS, type InvestigationContext } from './tools.js';
 
 /*
@@ -34,6 +35,8 @@ export interface InvestigationTrace {
   toolCalls: ToolTrace[];
   requests: number;
   promptTokens: number;
+  /** Part of promptTokens served from the gateway's prefix cache (absent in traces stored before p4). */
+  cachedTokens?: number;
   completionTokens: number;
   reasoningTokens: number;
   /** Whole investigation wall time. */
@@ -76,18 +79,31 @@ function parseVerdict(text: string | null): { verdict: InvestigationVerdict } | 
   return { problem: `${issue?.path.join('.') || '根'}: ${issue?.message ?? '格式错误'}` };
 }
 
+/**
+ * The bundle as sent: the subject's binary facts (summary + notable strings) are put in up front, so the model
+ * does not spend a tool round on `binary_facts`. Works on a copy; bundles stored by older prompt versions are
+ * brought up to date from the case's facts. Without facts for the subject's sha256 the bundle is sent as is.
+ */
+export function withPrefetch(bundle: Record<string, unknown>, context: InvestigationContext): EvidenceBundle {
+  const copy = structuredClone(bundle) as unknown as EvidenceBundle;
+  const sha = copy.trusted?.sha256;
+  const facts = typeof sha === 'string' ? context.binaries[sha] : undefined;
+  if (!facts || typeof copy.untrusted !== 'object' || copy.untrusted === null) return copy;
+  return capBundle(prefetchBinaryEvidence(copy, facts));
+}
+
 export async function investigate(options: InvestigateOptions): Promise<InvestigationResult> {
   const started = Date.now();
   const maxCalls = options.maxToolCalls ?? INVESTIGATION_MAX_TOOL_CALLS;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), (options.maxSeconds ?? INVESTIGATION_MAX_SECONDS) * 1000);
   const trace: InvestigationTrace = {
-    model: options.model, outcome: 'error', toolCalls: [], requests: 0, promptTokens: 0, completionTokens: 0,
+    model: options.model, outcome: 'error', toolCalls: [], requests: 0, promptTokens: 0, cachedTokens: 0, completionTokens: 0,
     reasoningTokens: 0, latencyMs: 0, jsonValid: false, repaired: false, structured: false, errors: [],
   };
   const messages: ChatMessage[] = [
     { role: 'system', content: buildSystemPrompt(options.kb) },
-    { role: 'user', content: buildUserMessage(options.bundle as never) },
+    { role: 'user', content: buildUserMessage(withPrefetch(options.bundle, options.context)) },
   ];
   const schema = { name: 'investigation_verdict', schema: verdictJsonSchema() };
   const send = async (withTools: boolean): Promise<ChatResult | null> => {
@@ -98,6 +114,7 @@ export async function investigate(options: InvestigateOptions): Promise<Investig
         ...(withTools ? { tools: TOOL_DEFINITIONS } : { jsonSchema: schema }),
       });
       trace.promptTokens += result.usage.promptTokens;
+      trace.cachedTokens = (trace.cachedTokens ?? 0) + result.usage.cachedTokens;
       trace.completionTokens += result.usage.completionTokens;
       trace.reasoningTokens += result.usage.reasoningTokens;
       trace.structured ||= result.structured;
