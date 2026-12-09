@@ -13,6 +13,7 @@ export const RELEASED_MIGRATION_CHECKSUMS: Record<string, string> = {
   '000001': 'b906e9a9fbeccb3a7a95069c512993d3f92084ce81b2898e177ed38bab17551f',
   '000002': '858e58451fafe3fcc11dbc26e8ef9979aff82fbd88584f1453580ed3cf31f8ad',
   '000003': '3f036f3615b1ec3baf9eecd9e0c8075bc1ac9f9bca7425714a09642642aba1ea',
+  '000004': '08d36e4f36cd80977f0bcb1279e96cc0ef4d8119d55c34201d59c5e37555cbfa',
 };
 
 const migration = (version: string, name: string, checksum: string): SqlMigration => ({ version, name, sql: 'select 1', checksum });
