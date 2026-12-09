@@ -211,7 +211,7 @@ export class BinaryStore {
     // Only counters collected under another analyzer version start over: a restart with the same analyzer keeps them.
     await this.db.updateTable('binaries').set({ analysis_batch_failures: 0, analysis_solo_failures: 0 })
       .where((eb) => reanalysisDue(eb, version)).where((eb) => eb.or([eb('analysis_batch_failures', '>', 0), eb('analysis_solo_failures', '>', 0)]))
-      .where((eb) => sql<boolean>`binaries.analysis_counters_version IS DISTINCT FROM ${version}`).execute();
+      .where(sql<boolean>`binaries.analysis_counters_version IS DISTINCT FROM ${version}`).execute();
     const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.countAll<number>().as('n')).where((eb) => reanalysisDue(eb, version)).executeTakeFirst();
     return Number(row?.n ?? 0);
   }
