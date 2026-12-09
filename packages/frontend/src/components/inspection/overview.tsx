@@ -30,7 +30,7 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile icon={Boxes} label="工作负载" value={String(counts.workloads)} sub="巡查范围内的容器" />
         <MetricTile icon={Activity} label="进程" value={String(counts.processes)} sub="最近一次快照" />
-        <MetricTile icon={FileQuestion} label="未定论程序（运行中）" value={String(counts.undecidedBinaries)} sub="正在运行、尚无人工或镜像裁决的二进制" />
+        <MetricTile icon={FileQuestion} label="待分诊程序" value={String(counts.undecidedBinaries)} sub="正在运行、规则判不了、尚无人工或镜像裁决的二进制（不含解释器）" />
         <MetricTile icon={FileQuestion} label="未定论脚本与无哈希进程组" value={String(counts.undecidedOtherGroups)} sub="解释器脚本与没有程序哈希的进程" />
         <MetricTile icon={Hourglass} label="待取样文件" value={String(counts.artifactsPending)} sub="等待传感器上传" />
       </div>

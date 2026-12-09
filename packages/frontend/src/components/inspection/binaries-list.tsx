@@ -27,7 +27,7 @@ export function BinariesList() {
       <div className="flex flex-wrap items-center gap-3">
         <SegmentedFilter label="裁决状态" value={state} onChange={setState} options={BINARY_STATES} />
         {state === 'undecided' ? (
-          <SegmentedFilter label="运行状态" value={running} onChange={setRunning} options={BINARY_RUNNING_OPTIONS} />
+          <SegmentedFilter label="范围" value={running} onChange={setRunning} options={BINARY_RUNNING_OPTIONS} />
         ) : null}
       </div>
       <InspectionQueryView

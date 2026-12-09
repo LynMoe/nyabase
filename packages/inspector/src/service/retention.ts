@@ -3,11 +3,11 @@ import type { ArtifactStore } from './artifact-store.js';
 import type { Log } from './log.js';
 
 /** Evicts stored artifacts, least recently seen first, until the total is within `maxBytes`. Binaries waiting for analysis are never evicted. */
-export async function enforceArtifactCap(binaries: BinaryStore, artifacts: ArtifactStore, maxBytes: number, log: Log): Promise<number> {
+export async function enforceArtifactCap(binaries: BinaryStore, artifacts: ArtifactStore, maxBytes: number, log: Log, analyzerVersion: string | null = null): Promise<number> {
   let total = await binaries.artifactBytes();
   if (total <= maxBytes) return 0;
   let evicted = 0;
-  for (const candidate of await binaries.evictionCandidates()) {
+  for (const candidate of await binaries.evictionCandidates(analyzerVersion)) {
     if (total <= maxBytes) break;
     await artifacts.remove(candidate.sha256);
     await binaries.clearArtifact(candidate.sha256);

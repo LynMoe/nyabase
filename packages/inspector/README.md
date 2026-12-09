@@ -164,19 +164,22 @@ How it fits together:
   evaluation every investigable undecided group (a plain binary: not a script, not hash-less) is queued as `requested_by = 'auto'`
   when its facts have settled (`analyzed` or `unavailable`, so the model sees them), no human / image verdict decides it, the
   configured model has neither a suggestion nor a finished investigation for it, it is not already queued, and fewer than 2 automatic
-  investigations failed (investigations that ended because the binary no longer ran undecided are `quiet` and tolerated up to 5).
+  real automatic investigations failed in the last 7 days. Transient failures (the model never answered: gateway down, timeout, 429; trace `transient: true`) do not count and pause the queue for 5 minutes; "no longer running undecided" / "no longer wanted" endings are `quiet` (tolerated up to 5 a week). A queued automatic row is re-checked when claimed and dropped quietly if stale. Quiet rows and transient rows that spent no tokens do not count against `maxInvestigationsPerHour`.
   One batched query per evaluation. The worker claims admin requests before automatic ones; `maxInvestigationsPerHour` bounds both.
   The bundle is the same one an admin request builds: nothing new goes to the model.
 - **Re-analysis** (`analysis-worker.ts`): the analyzer's version is `<base>+<12 hex>`, a hash of its `.py` sources and of the YARA rules it was
-  given, so it changes by itself when the analyzer or the rules do. The service asks for it at startup (an empty batch, same sandbox flags)
+  given, so it changes by itself when the analyzer or the rules do. The service asks for it in the background at startup (an empty batch, same sandbox flags, 60 s timeout, retried every 10 minutes while unknown)
   and reads it from every batch response. Binaries whose stored `extractor_version` differs (and `unavailable` ones the analyzer gave up on),
   whose executable is still on disk, are analyzed again, 8 at a time, only when no new binary is waiting. Their old facts stay in use until
   the new ones are saved; a failed attempt keeps them and is not repeated until the analyzer changes again (`analysis_version_tried`);
-  failure counters and the `analysis_failed` flag are reset. `POST /binaries/:sha256/reanalyze` (admin) queues it by hand: executable on disk
-  = analyze (`mode: analysis`); gone but running on a live host = the sensor is asked for it again, the facts stay (`mode: fetch`,
-  waits behind the sensor's outstanding request); otherwise 409 `REANALYZE_UNAVAILABLE`. Written to `admin_log` as `binary.reanalyze`.
-- **Counts**: `GET /binaries?state=undecided` defaults to `running=true` (in some host's latest snapshot); `running=false|all` shows the rest.
-  The overview's `undecidedBinaries` is exactly that list's size; `undecidedOtherGroups` counts interpreter / hash-less undecided groups.
+  failure counters (collected under another version) and the `analysis_failed` flag are reset. New facts that are `incomplete` where the old ones were not are discarded (old facts kept, attempt recorded). Eviction takes binaries not due for re-analysis first. `POST /binaries/:sha256/reanalyze` (admin) queues it by hand: executable on disk
+  = analyze (`mode: analysis`); a decided binary that was never fetched is fetched and analyzed too (the request overrides "decided binaries are not fetched"); gone but running on a live host = the sensor is asked for it again, the facts stay (`mode: fetch`,
+  waits behind the sensor's outstanding request; one open re-fetch per sha across hosts, retried only after the usual retry cutoff); otherwise 409 `REANALYZE_UNAVAILABLE`. Written to `admin_log` as `binary.reanalyze`.
+- **Counts**: `GET /binaries?state=undecided` defaults to `running=true`: binaries that need triage now, i.e. a plain undecided group
+  (key = sha256) in a live host's latest evaluation without a deciding verdict (interpreters and binaries decided by findings are not
+  in it); `running=false|all` shows the rest. For other states `running` means "in some live host's snapshot". `binaries.undecided_seen_at`
+  (written at most hourly by the evaluation) records that a binary ever needed triage (the stats' `newBinariesUndecided`).
+  The overview's `undecidedBinaries` (and stats `undecidedNow`) is exactly that list's size; `undecidedOtherGroups` counts interpreter / hash-less undecided groups.
   A decided binary that was never fetched is `factsState: "not_needed"` in the DTO (the database keeps `pending`).
 - **Shadow-period statistics**: `GET /stats?days=N` (default 14, max 60, days in Asia/Shanghai): per day the new binaries (and how many are still
   undecided / decided by image / human), human verdicts, investigations done / failed (auto vs manual) and new findings by grade, plus the

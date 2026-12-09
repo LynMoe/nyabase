@@ -155,7 +155,7 @@ export class InspectorApp {
         const now = new Date();
         const stale = await this.requests.expireStale(new Date(now.getTime() - STALE_REQUEST_MS), now);
         for (const request of stale) await this.binaries.fetchFailed(request.items.map((i) => i.sha256), 'the sensor did not answer the request', now);
-        await enforceArtifactCap(this.binaries, this.artifacts, this.config.artifacts.maxBytes, this.log);
+        await enforceArtifactCap(this.binaries, this.artifacts, this.config.artifacts.maxBytes, this.log, this.analysis.analyzerVersion);
         await this.sensors.pruneReceipts(now);
         await this.findings.pruneInactive(now);
         const pruned = await pruneOld(this.db, now);
@@ -180,8 +180,8 @@ export class InspectorApp {
     // A previous process killed mid-batch leaves its analyzer container running; nothing else owns those names.
     await this.runner.removeLeftovers?.().catch((error: unknown) => this.log(`analyzer cleanup failed: ${errorText(error)}`));
     await reconcileArtifacts(this.binaries, this.artifacts, this.log);
-    // Learn the analyzer's version (an empty batch) before the queue runs: a changed analyzer queues re-analysis.
-    await this.analysis.probeVersion();
+    // Learn the analyzer's version (an empty batch with its own short timeout) in the background: a changed analyzer queues re-analysis; the sensor API does not wait for it.
+    void this.analysis.probeVersion();
     await this.investigations.requeueRunning();
     const address = await this.sensorApi.listen(this.config.listen.port, this.config.listen.address);
     this.log(`sensor API listening on ${address.address}:${address.port} (plain HTTP; terminate TLS in front)`);

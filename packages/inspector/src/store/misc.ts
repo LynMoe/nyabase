@@ -39,14 +39,17 @@ export class AdminLog {
 
 /** `requested_by` of investigations the service queued by itself. */
 export const AUTO_REQUESTER = 'auto';
-/** An automatic investigation that fails (no usable answer, gateway error) is not repeated after this many tries. */
+/** An automatic investigation that fails for real (the model gave no usable answer) is not repeated after this many tries... */
 export const AUTO_MAX_FAILURES = 2;
+/** ...counted over this window, so a binary is not excluded for good by a bad week. */
+export const AUTO_FAILURE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Ending quietly (the binary stopped running before its turn) is not the model's failure, but still bounded. */
 export const AUTO_MAX_QUIET_FAILURES = 5;
 
 export interface InvestigationRow {
   id: number;
   sha256: string;
+  requestedBy: string;
 }
 
 /** The model investigation queue. */
@@ -62,19 +65,23 @@ export class InvestigationStore {
 
   /**
    * Of these shas, the ones the model should look at by itself: facts settled (analyzed or unavailable), no deciding
-   * verdict, no suggestion and no finished investigation by `model`, not already queued or running, and fewer than
-   * `AUTO_MAX_FAILURES` failed automatic investigations (`AUTO_MAX_QUIET_FAILURES` for the "not running" ones).
-   * One query for the whole list: every host evaluation asks it.
+   * verdict, no suggestion and no finished investigation by `model`, not already queued or running (unless `allowOpen`:
+   * re-checking a row that is itself queued), and fewer than `AUTO_MAX_FAILURES` failed automatic investigations in the
+   * last `AUTO_FAILURE_WINDOW_MS` (`AUTO_MAX_QUIET_FAILURES` for the "not running" ones). Transient failures (gateway down,
+   * timeout, 429) never count. One query for the whole list: every host evaluation asks it.
    */
-  async autoCandidates(shas: readonly string[], model: string): Promise<string[]> {
+  async autoCandidates(shas: readonly string[], model: string, now: Date = new Date(), allowOpen = false): Promise<string[]> {
     if (shas.length === 0) return [];
+    const since = new Date(now.getTime() - AUTO_FAILURE_WINDOW_MS);
+    const counted = (quiet: boolean): ReturnType<typeof sql> => sql`(SELECT count(*) FROM investigations i WHERE i.sha256 = b.sha256 AND i.requested_by = ${AUTO_REQUESTER} AND i.state = 'failed'
+          AND i.finished_at >= ${since} AND coalesce(i.trace ->> 'transient', '') <> 'true' AND (coalesce(i.trace ->> 'quiet', '') = 'true') = ${quiet})`;
     const rows = await sql<{ sha256: string }>`
       SELECT b.sha256 FROM binaries b
       WHERE b.sha256 = ANY(${[...shas]}::text[]) AND b.facts_state IN ('analyzed', 'unavailable')
         AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.sha256 = b.sha256 AND v.revoked_at IS NULL AND (v.by IN ('human', 'image') OR (v.by = 'model' AND v.producer = ${model})))
-        AND NOT EXISTS (SELECT 1 FROM investigations i WHERE i.sha256 = b.sha256 AND (i.state IN ('queued', 'running') OR (i.state = 'done' AND i.model = ${model})))
-        AND (SELECT count(*) FROM investigations i WHERE i.sha256 = b.sha256 AND i.requested_by = ${AUTO_REQUESTER} AND i.state = 'failed' AND coalesce(i.trace ->> 'quiet', '') <> 'true') < ${AUTO_MAX_FAILURES}
-        AND (SELECT count(*) FROM investigations i WHERE i.sha256 = b.sha256 AND i.requested_by = ${AUTO_REQUESTER} AND i.state = 'failed' AND coalesce(i.trace ->> 'quiet', '') = 'true') < ${AUTO_MAX_QUIET_FAILURES}
+        AND NOT EXISTS (SELECT 1 FROM investigations i WHERE i.sha256 = b.sha256 AND ((i.state IN ('queued', 'running') AND NOT ${allowOpen}) OR (i.state = 'done' AND i.model = ${model})))
+        AND ${counted(false)} < ${AUTO_MAX_FAILURES}
+        AND ${counted(true)} < ${AUTO_MAX_QUIET_FAILURES}
     `.execute(this.db);
     return rows.rows.map((r) => r.sha256);
   }
@@ -82,11 +89,11 @@ export class InvestigationStore {
   /** Takes the next queued investigation: admin requests first, then automatic ones, each oldest first. */
   async claim(model: string): Promise<InvestigationRow | null> {
     return this.db.transaction().execute(async (trx) => {
-      const next = await trx.selectFrom('investigations').select(['id', 'sha256']).where('state', '=', 'queued')
+      const next = await trx.selectFrom('investigations').select(['id', 'sha256', 'requested_by']).where('state', '=', 'queued')
         .orderBy(sql`requested_by = ${AUTO_REQUESTER}`).orderBy('id').limit(1).forUpdate().skipLocked().executeTakeFirst();
       if (!next) return null;
       await trx.updateTable('investigations').set({ state: 'running', model }).where('id', '=', next.id).execute();
-      return next;
+      return { id: next.id, sha256: next.sha256, requestedBy: next.requested_by };
     });
   }
 
@@ -101,9 +108,18 @@ export class InvestigationStore {
     await this.db.updateTable('investigations').set({ state: 'queued' }).where('state', '=', 'running').execute();
   }
 
+  /**
+   * Investigations that count against the hourly cap: running ones, and finished ones that cost the model something. Ones that
+   * ended without a model call (`quiet`: the binary stopped running or was decided meanwhile) and transient failures that spent
+   * no tokens (gateway down, rejected before any answer) are free.
+   */
   async finishedSince(since: Date): Promise<number> {
-    const row = await this.db.selectFrom('investigations').select((eb) => eb.fn.countAll<number>().as('n')).where((eb) => eb.or([eb('finished_at', '>=', since), eb('state', '=', 'running')])).executeTakeFirst();
-    return Number(row?.n ?? 0);
+    const row = await sql<{ n: string }>`
+      SELECT count(*) AS n FROM investigations
+      WHERE (state = 'running' OR finished_at >= ${since})
+        AND coalesce(trace ->> 'quiet', '') <> 'true'
+        AND NOT (coalesce(trace ->> 'transient', '') = 'true' AND coalesce((trace ->> 'promptTokens')::bigint, 0) = 0 AND coalesce((trace ->> 'completionTokens')::bigint, 0) = 0)`.execute(this.db);
+    return Number(row.rows[0]?.n ?? 0);
   }
 
   async queuedCount(): Promise<number> {

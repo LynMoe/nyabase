@@ -79,15 +79,13 @@ export async function reanalyze(deps: AdminDeps, caller: InspectionGatewayCaller
   const onDisk = row.artifact_size !== null && await deps.artifacts.has(sha256);
   const hosts = onDisk ? [] : await deps.binaries.hostsRunning(sha256);
   if (!onDisk && hosts.length === 0) throw new HttpError(409, 'REANALYZE_UNAVAILABLE', 'the executable is not stored and the binary is not running on any live host, so there is nothing to analyze');
-  if (row.facts_state === 'pending' || row.facts_state === 'fetching') {
-    // Already on its way through the normal path (stored: analysis queue; otherwise: fetch request).
-    if (onDisk) deps.onReanalysisQueued?.();
-  } else {
+  // An explicit request overrides "decided binaries are never fetched"; `fetching` is already on its way.
+  if (row.facts_state !== 'fetching') {
     if (!onDisk) await deps.binaries.clearArtifact(sha256);
     await deps.binaries.requestReanalysis(sha256, !onDisk);
-    if (onDisk) deps.onReanalysisQueued?.();
-    else for (const host of hosts) deps.processor.schedule(host);
   }
+  if (onDisk) deps.onReanalysisQueued?.();
+  else for (const host of hosts) deps.processor.schedule(host);
   await deps.adminLog.record(caller, 'binary.reanalyze', sha256, { mode: onDisk ? 'analysis' : 'fetch' });
   return { queued: true, mode: onDisk ? 'analysis' : 'fetch' };
 }

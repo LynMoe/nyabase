@@ -87,9 +87,9 @@ export const BINARY_STATES = [
 ] as const satisfies readonly { value: InspectionBinaryStateFilter; label: string }[];
 export type BinaryStateFilter = InspectionBinaryStateFilter;
 
-/** Undecided list only: `true` (the API default there) = running now, `all` = also binaries seen earlier. */
+/** Undecided list only: `true` (the API default there) = needs triage now (an undecided investigable group in a live snapshot), `all` = every binary without a deciding verdict (also interpreters, binaries decided by findings, binaries seen earlier). */
 export const BINARY_RUNNING_OPTIONS = [
-  { value: 'true', label: '仅运行中' },
+  { value: 'true', label: '待分诊' },
   { value: 'all', label: '全部' },
 ] as const satisfies readonly { value: InspectionBinaryRunningFilter; label: string }[];
 

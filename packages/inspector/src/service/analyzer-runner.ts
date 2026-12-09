@@ -19,7 +19,8 @@ export interface AnalyzerItem {
 }
 
 export interface AnalyzerRunner {
-  run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse>;
+  /** `timeoutMs` overrides the batch timeout (the startup version probe uses a short one). */
+  run(items: readonly AnalyzerItem[], options?: { timeoutMs?: number }): Promise<AnalyzerBatchResponse>;
   /** Kills the running batch (shutdown): `run` rejects promptly. */
   abort?(): void;
   /** Removes analyzer containers a previous process left behind (startup). */
@@ -97,7 +98,7 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
     });
   }
 
-  async run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse> {
+  async run(items: readonly AnalyzerItem[], runOptions: { timeoutMs?: number } = {}): Promise<AnalyzerBatchResponse> {
     const { options } = this;
     // The container runs as uid 65534: it gets a fresh directory (0755) of hard links to the 0644 artifacts, never the store itself.
     const batchDir = join(options.scratchDir, `batch-${randomUUID()}`);
@@ -112,14 +113,14 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
         yaraDir: options.yaraDir ? '/yara' : null,
         items: items.map((i) => ({ sha256: i.sha256, path: `/artifacts/${i.sha256}` })),
       };
-      const stdout = await this.exec(batchDir, JSON.stringify(request));
+      const stdout = await this.exec(batchDir, JSON.stringify(request), runOptions.timeoutMs ?? options.timeoutMs);
       return zAnalyzerBatchResponse.parse(JSON.parse(stdout));
     } finally {
       await rm(batchDir, { recursive: true, force: true });
     }
   }
 
-  private exec(batchDir: string, stdin: string): Promise<string> {
+  private exec(batchDir: string, stdin: string, timeoutMs: number): Promise<string> {
     const { options } = this;
     const name = `${ANALYZER_CONTAINER_PREFIX}${randomUUID().slice(0, 8)}`;
     const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
@@ -135,7 +136,7 @@ export class DockerAnalyzerRunner implements AnalyzerRunner {
         child.kill('SIGKILL');
       };
       this.active.add(fail);
-      const timer = setTimeout(() => fail(new Error(`analyzer batch timed out after ${options.timeoutMs} ms`)), options.timeoutMs);
+      const timer = setTimeout(() => fail(new Error(`analyzer batch timed out after ${timeoutMs} ms`)), timeoutMs);
       child.stdout.on('data', (chunk: Buffer) => {
         outBytes += chunk.length;
         if (outBytes > maxOutput) fail(new Error('analyzer output is too large'));

@@ -24,6 +24,8 @@ import { errorText, type Log } from './log.js';
 const BATCH_ITEMS = 16;
 /** Smaller than a fresh batch: a fresh binary waits for at most the batch in flight. */
 const REANALYSIS_ITEMS = 8;
+const PROBE_TIMEOUT_MS = 60_000;
+const PROBE_RETRY_MS = 10 * 60_000;
 const BACKOFF_START_MS = 30_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
 
@@ -35,6 +37,8 @@ export interface AnalysisWorkerDeps {
   onFacts: (shas: string[]) => Promise<void> | void;
   now?: () => Date;
   backoffStartMs?: number;
+  probeTimeoutMs?: number;
+  probeRetryMs?: number;
 }
 
 export class AnalysisWorker {
@@ -42,8 +46,11 @@ export class AnalysisWorker {
   private dirty = false;
   private stopped = false;
   private retryTimer: NodeJS.Timeout | null = null;
+  private probeTimer: NodeJS.Timeout | null = null;
   private backoffMs: number;
   private version: string | null = null;
+  /** The version of the latest response; differs from `version` while recording it keeps failing (re-analysis then waits, it would chase the old version). */
+  private observed: string | null = null;
 
   constructor(private readonly deps: AnalysisWorkerDeps) {
     this.backoffMs = deps.backoffStartMs ?? BACKOFF_START_MS;
@@ -54,22 +61,36 @@ export class AnalysisWorker {
     return this.version;
   }
 
-  /** Asks the analyzer for its version (an empty batch) and queues the re-analysis it implies. Never throws. */
+  /**
+   * Asks the analyzer for its version (an empty batch, its own short timeout) and queues the re-analysis it implies.
+   * Never throws; while the version stays unknown it retries on a timer (start-up does not wait for it).
+   */
   async probeVersion(): Promise<void> {
+    if (this.stopped) return;
     try {
-      const response = await this.deps.runner.run([]);
+      const response = await this.deps.runner.run([], { timeoutMs: this.deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS });
       await this.noteVersion(response.version);
+      this.wake();
     } catch (error) {
-      this.deps.log(`analyzer version probe failed (re-analysis waits for the first batch): ${errorText(error)}`);
+      this.deps.log(`analyzer version probe failed, retrying in ${Math.round((this.deps.probeRetryMs ?? PROBE_RETRY_MS) / 1000)} s: ${errorText(error)}`);
+      if (this.stopped) return;
+      this.probeTimer = setTimeout(() => {
+        if (this.version === null) void this.probeVersion();
+      }, this.deps.probeRetryMs ?? PROBE_RETRY_MS);
+      this.probeTimer.unref();
     }
   }
 
+  /** Learns a (new) analyzer version: the in-memory version changes only after the queue was prepared, so a failure retries on the next response. */
   private async noteVersion(version: string): Promise<void> {
+    this.observed = version;
     if (version === this.version) return;
-    this.version = version;
     const due = await this.deps.binaries.prepareReanalysis(version);
-    if (due > 0) this.deps.log(`analyzer version ${version}: ${due} binaries are analyzed again`);
-    if (due > 0) this.dirty = true;
+    this.version = version;
+    if (due > 0) {
+      this.deps.log(`analyzer version ${version}: ${due} binaries are analyzed again`);
+      this.dirty = true;
+    }
   }
 
   wake(): void {
@@ -87,6 +108,7 @@ export class AnalysisWorker {
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.probeTimer) clearTimeout(this.probeTimer);
     // The running batch can take up to the analyzer timeout (40 min); the container's stop grace is seconds.
     this.deps.runner.abort?.();
     await this.idle();
@@ -114,7 +136,8 @@ export class AnalysisWorker {
     const now = (this.deps.now ?? (() => new Date()))();
     let limit = BATCH_ITEMS;
     let queued = await binaries.awaitingAnalysis(limit);
-    if (queued.length === 0 && this.version !== null) {
+    if (this.observed !== null && this.observed !== this.version) await this.noteVersion(this.observed).catch((error: unknown) => this.deps.log(`analyzer version ${this.observed} could not be recorded: ${errorText(error)}`));
+    if (queued.length === 0 && this.version !== null && (this.observed === null || this.observed === this.version)) {
       limit = REANALYSIS_ITEMS;
       queued = await binaries.awaitingReanalysis(this.version, limit);
     }
@@ -142,7 +165,6 @@ export class AnalysisWorker {
       }
       throw error;
     }
-    await this.noteVersion(response.version);
     const results = new Map(response.results.map((r) => [r.sha256, r]));
     const analyzed: string[] = [];
     for (const item of members) {
@@ -154,6 +176,9 @@ export class AnalysisWorker {
         await binaries.artifactFailed(item.sha256, `facts could not be stored: ${errorText(error)}`, now, response.version).catch((inner: unknown) => this.deps.log(`marking ${item.sha256} failed: ${errorText(inner)}`));
       }
     }
+    this.observed = response.version;
+    // Learning the version must never discard the results above: a failure here is retried with the next response.
+    await this.noteVersion(response.version).catch((error: unknown) => this.deps.log(`analyzer version ${response.version} could not be recorded: ${errorText(error)}`));
     if (analyzed.length > 0) await this.deps.onFacts(analyzed);
     return true;
   }
@@ -167,10 +192,24 @@ export class AnalysisWorker {
     }
     const facts = zBinaryFacts.safeParse(result.facts);
     if (facts.success && facts.data.sha256 === sha256) {
+      const old = await binaries.get(sha256);
+      const worse = old?.facts_state === 'analyzed' ? stagesLost(old.facts, facts.data) : [];
+      if (worse.length > 0) {
+        // Detection input must not get worse: the old facts stay, and the attempt is not repeated until the analyzer changes.
+        this.deps.log(`re-analysis of ${sha256} (analyzer ${version}) is incomplete where the old facts were not (${worse.join(', ')}); the old facts are kept`);
+        await binaries.keepFacts(sha256, version);
+        return false;
+      }
       await binaries.saveFacts(sha256, facts.data, version, now);
       return true;
     }
     await binaries.artifactFailed(sha256, `facts do not validate: ${facts.success ? 'sha256 mismatch' : facts.error.issues[0]?.message ?? 'invalid'}`, now, version);
     return false;
   }
+}
+
+/** Stages the new facts report as cut short (`incomplete`) that the old facts did not. */
+export function stagesLost(oldFacts: Record<string, unknown> | null, next: { incomplete?: readonly string[] }): string[] {
+  const before = new Set(Array.isArray(oldFacts?.incomplete) ? (oldFacts.incomplete as string[]) : []);
+  return (next.incomplete ?? []).filter((stage) => !before.has(stage));
 }

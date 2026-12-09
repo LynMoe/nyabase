@@ -83,6 +83,9 @@ export interface BinariesTable {
   analysis_version_tried: ColumnType<string | null, string | null | undefined, string | null>;
   /** An admin asked for this binary to be analyzed again (migration 000003). */
   reanalyze_requested: Generated<boolean>;
+  refetch_requested_at: TsNull;
+  analysis_counters_version: ColumnType<string | null, string | null | undefined, string | null>;
+  undecided_seen_at: TsNull;
 }
 
 export interface BinaryHostsTable {

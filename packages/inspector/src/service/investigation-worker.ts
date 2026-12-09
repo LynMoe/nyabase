@@ -8,7 +8,7 @@ import { isInvestigableGroup } from '../pipeline/extract.js';
 import type { UndecidedGroup } from '../pipeline/groups.js';
 import type { BinaryStore } from '../store/binaries.js';
 import { stripNul, type Db } from '../store/db.js';
-import type { InvestigationStore } from '../store/misc.js';
+import { AUTO_REQUESTER, type InvestigationStore } from '../store/misc.js';
 import { liveSnapshots } from '../store/sensors.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import { errorText, type Log } from './log.js';
@@ -23,6 +23,13 @@ import { evaluateSnapshot, type HostProcessor, type ProcessingDeps } from './pro
 
 const HOUR_MS = 60 * 60 * 1000;
 const ERROR_RETRY_MS = 30_000;
+/** After a transient model failure (gateway down, timeout, 429) the queue is left alone for this long instead of burning through it. */
+const TRANSIENT_PAUSE_MS = 5 * 60_000;
+
+/** The model never gave an answer (transport trouble, rate limit, timeout): not the binary's fault, so it does not count against it. */
+export function isTransientFailure(result: { verdict: unknown; trace: { outcome: string } }): boolean {
+  return result.verdict === null && (result.trace.outcome === 'timeout' || result.trace.outcome === 'error');
+}
 
 export interface InvestigationWorkerDeps {
   db: Db;
@@ -39,6 +46,7 @@ export interface InvestigationWorkerDeps {
   log: Log;
   now?: () => Date;
   errorRetryMs?: number;
+  transientPauseMs?: number;
 }
 
 export class InvestigationWorker {
@@ -46,6 +54,7 @@ export class InvestigationWorker {
   private dirty = false;
   private stopped = false;
   private timer: NodeJS.Timeout | null = null;
+  private pausedUntil = 0;
 
   constructor(private readonly deps: InvestigationWorkerDeps) {}
 
@@ -83,8 +92,18 @@ export class InvestigationWorker {
             this.resumeLater(5 * 60_000);
             break;
           }
+          const pause = this.pausedUntil - this.now().getTime();
+          if (pause > 0) {
+            this.resumeLater(pause);
+            break;
+          }
           const next = await investigations.claim(this.deps.model);
           if (!next) break;
+          if (next.requestedBy === AUTO_REQUESTER && !(await investigations.autoCandidates([next.sha256], this.deps.model, this.now(), true)).length) {
+            // Queued by the service, but meanwhile decided, suggested or investigated: no model call.
+            await investigations.finish(next.id, 'failed', null, { error: 'no longer wanted', quiet: true }, this.now());
+            continue;
+          }
           await this.run(next.id, next.sha256);
         }
       } catch (error) {
@@ -129,7 +148,12 @@ export class InvestigationWorker {
       });
       const suggestion = result.verdict ? verdictSuggestion(group, result.verdict, deps.model, deps.kb.kb, this.now().toISOString()) : null;
       if (suggestion) await deps.verdicts.add(suggestion);
-      await deps.investigations.finish(id, result.verdict ? 'done' : 'failed', result.verdict, result.trace, this.now());
+      const transient = isTransientFailure(result);
+      await deps.investigations.finish(id, result.verdict ? 'done' : 'failed', result.verdict, transient ? { ...result.trace, transient: true } : result.trace, this.now());
+      if (transient) {
+        this.pausedUntil = this.now().getTime() + (deps.transientPauseMs ?? TRANSIENT_PAUSE_MS);
+        deps.log(`investigation ${id}: the model did not answer (${result.trace.errors.at(-1) ?? result.trace.outcome}); the queue pauses`);
+      }
       if (suggestion) await deps.processor.scheduleForBinaries([sha256]);
     } catch (error) {
       deps.log(`investigation ${id} failed: ${errorText(error)}`);

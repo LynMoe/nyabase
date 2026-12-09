@@ -115,6 +115,10 @@ export class FakeAnalyzer implements AnalyzerRunner {
   poison = new Set<string>();
   /** The facts of these contain a NUL character (Go build info decoded with replacement keeps them). */
   nulFacts = new Set<string>();
+  /** Stages these items report as cut short (`incomplete`). */
+  incomplete = new Map<string, string[]>();
+  /** Options of the last run (the probe's timeout). */
+  lastOptions: { timeoutMs?: number } | undefined;
   aborted = false;
   /** `run` hangs until `abort()` (a batch that outlives the shutdown grace). */
   hang = false;
@@ -125,7 +129,8 @@ export class FakeAnalyzer implements AnalyzerRunner {
     this.onAbort?.();
   }
 
-  async run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse> {
+  async run(items: readonly AnalyzerItem[], options?: { timeoutMs?: number }): Promise<AnalyzerBatchResponse> {
+    this.lastOptions = options;
     if (items.length === 0) {
       this.probes += 1;
       return { extractor: 'elf-static', version: this.version, results: [] };
@@ -139,7 +144,7 @@ export class FakeAnalyzer implements AnalyzerRunner {
       extractor: 'elf-static', version: this.version,
       results: items.map((i) => (this.failing.has(i.sha256)
         ? { ok: false as const, sha256: i.sha256, error: 'not an executable' }
-        : { ok: true as const, sha256: i.sha256, facts: zBinaryFacts.parse({ ...template, sha256: i.sha256, ...(this.nulFacts.has(i.sha256) ? { rustCrates: ['crate\u0000name'] } : {}) }) as unknown as Record<string, unknown> })),
+        : { ok: true as const, sha256: i.sha256, facts: zBinaryFacts.parse({ ...template, sha256: i.sha256, ...(this.incomplete.has(i.sha256) ? { incomplete: this.incomplete.get(i.sha256) } : {}), ...(this.nulFacts.has(i.sha256) ? { rustCrates: ['crate\u0000name'] } : {}) }) as unknown as Record<string, unknown> })),
     };
   }
 }

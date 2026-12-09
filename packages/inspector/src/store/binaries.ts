@@ -19,6 +19,7 @@ const CHUNK = 500;
 export const MAX_EXE_PATHS = 6;
 /** A binary whose fetch failed this often is given up on (until it is seen again after the retry delay). */
 export const MAX_FETCH_ATTEMPTS = 3;
+const UNDECIDED_SEEN_REFRESH_MS = 60 * 60 * 1000;
 /** A binary in a failed batch this often is run alone from then on. */
 export const SOLO_AFTER_BATCH_FAILURES = 2;
 /** A binary whose solo analysis failed this often is failed for good. */
@@ -61,6 +62,17 @@ function reanalysisDue(eb: ExpressionBuilder<Database, 'binaries'>, version: str
       ]),
     ]),
   ]);
+}
+
+/**
+ * The binary is a plain undecided group (key = its sha256: not an interpreter / script group, not hash-less) in the latest
+ * evaluation of some live host. Interpreters (python3, bash) never match: their groups are per script.
+ */
+export function undecidedNow(_eb?: unknown) {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM host_snapshots hs JOIN sensors s ON s.id = hs.sensor_id AND s.revoked_at IS NULL
+    CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(hs.evaluation -> 'undecidedKeys', '[]'::jsonb)) AS k(key)
+    WHERE k.key = binaries.sha256::text)`;
 }
 
 function chunks<T>(list: readonly T[]): T[][] {
@@ -162,13 +174,14 @@ export class BinaryStore {
     const gaveUp: string[] = [];
     for (const sha of shas) {
       const row = await this.db.updateTable('binaries').set((eb) => ({ fetch_attempts: eb('fetch_attempts', '+', 1) }))
-        .where('sha256', '=', sha).returning(['fetch_attempts', 'facts_state']).executeTakeFirst();
+        .where('sha256', '=', sha).returning(['fetch_attempts', 'facts_state', 'analysis_failed']).executeTakeFirst();
       const exhausted = (row?.fetch_attempts ?? 0) >= MAX_FETCH_ATTEMPTS;
       if (exhausted) gaveUp.push(sha);
       if (exhausted) await this.db.updateTable('binaries').set({ reanalyze_requested: false }).where('sha256', '=', sha).execute();
       // A re-fetch for a re-analysis: the facts in use stay.
       if (row?.facts_state === 'analyzed') continue;
-      await this.setState([sha], exhausted ? 'unavailable' : 'pending', now, error.slice(0, 500));
+      // A binary the analyzer gave up on stays `unavailable` while its re-analysis is retried (`pending` would never be fetched again).
+      await this.setState([sha], exhausted || row?.analysis_failed ? 'unavailable' : 'pending', now, error.slice(0, 500));
     }
     return gaveUp;
   }
@@ -195,16 +208,21 @@ export class BinaryStore {
 
   /** The analyzer changed: what is due for re-analysis starts with clean failure counters. Returns how many binaries are due. */
   async prepareReanalysis(version: string): Promise<number> {
+    // Only counters collected under another analyzer version start over: a restart with the same analyzer keeps them.
     await this.db.updateTable('binaries').set({ analysis_batch_failures: 0, analysis_solo_failures: 0 })
-      .where((eb) => reanalysisDue(eb, version)).where((eb) => eb.or([eb('analysis_batch_failures', '>', 0), eb('analysis_solo_failures', '>', 0)])).execute();
+      .where((eb) => reanalysisDue(eb, version)).where((eb) => eb.or([eb('analysis_batch_failures', '>', 0), eb('analysis_solo_failures', '>', 0)]))
+      .where((eb) => sql<boolean>`binaries.analysis_counters_version IS DISTINCT FROM ${version}`).execute();
     const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.countAll<number>().as('n')).where((eb) => reanalysisDue(eb, version)).executeTakeFirst();
     return Number(row?.n ?? 0);
   }
 
-  /** An admin asks for this binary to be analyzed again; false when it is not in a state that can be (pending / fetching are already on their way). */
+  /**
+   * An admin asks for this binary to be analyzed again (also a decided one that was never fetched: the request
+   * overrides "decided binaries are not fetched"); false for `fetching`, which is already on its way.
+   */
   async requestReanalysis(sha256: string, refetch: boolean): Promise<boolean> {
-    const result = await this.db.updateTable('binaries').set({ reanalyze_requested: true, analysis_batch_failures: 0, analysis_solo_failures: 0, ...(refetch ? { fetch_attempts: 0 } : {}) })
-      .where('sha256', '=', sha256).where('facts_state', 'in', ['analyzed', 'unavailable']).executeTakeFirst();
+    const result = await this.db.updateTable('binaries').set({ reanalyze_requested: true, analysis_batch_failures: 0, analysis_solo_failures: 0, ...(refetch ? { fetch_attempts: 0, refetch_requested_at: null } : {}) })
+      .where('sha256', '=', sha256).where('facts_state', 'in', ['analyzed', 'unavailable', 'pending']).executeTakeFirst();
     return Number(result.numUpdatedRows) > 0;
   }
 
@@ -212,8 +230,22 @@ export class BinaryStore {
   async reanalysisWantedOn(serverId: string): Promise<string[]> {
     const rows = await this.db.selectFrom('binaries').innerJoin('binary_hosts', 'binary_hosts.sha256', 'binaries.sha256').select('binaries.sha256')
       .where('binary_hosts.server_id', '=', serverId).where('binaries.reanalyze_requested', '=', true).where('binaries.artifact_size', 'is', null)
-      .where('binaries.facts_state', 'in', ['analyzed', 'unavailable']).execute();
+      .where('binaries.facts_state', 'in', ['analyzed', 'unavailable', 'pending']).execute();
     return rows.map((r) => r.sha256);
+  }
+
+  /** A sensor was asked for these: re-analysis fetches are not repeated (by any host) before the retry cutoff. */
+  async markFetchRequested(shas: readonly string[], now: Date): Promise<void> {
+    for (const part of chunks(shas)) await this.db.updateTable('binaries').set({ refetch_requested_at: now }).where('sha256', 'in', part).where('reanalyze_requested', '=', true).execute();
+  }
+
+  /** The evaluation saw these as undecided, investigable groups (written at most once an hour per binary, never on every snapshot). */
+  async markUndecidedSeen(shas: readonly string[], now: Date): Promise<void> {
+    const stale = new Date(now.getTime() - UNDECIDED_SEEN_REFRESH_MS);
+    for (const part of chunks(shas)) {
+      await this.db.updateTable('binaries').set({ undecided_seen_at: now }).where('sha256', 'in', part)
+        .where((eb) => eb.or([eb('undecided_seen_at', 'is', null), eb('undecided_seen_at', '<', stale)])).execute();
+    }
   }
 
   /** Like `setState`, but a binary whose facts are in use keeps them (a re-fetch must not open a detection gap). */
@@ -239,6 +271,11 @@ export class BinaryStore {
     }).where('sha256', '=', sha256).execute();
   }
 
+  /** A re-analysis produced worse facts than the ones in use: they stay, and this version is not tried again. */
+  async keepFacts(sha256: string, version: string): Promise<void> {
+    await this.db.updateTable('binaries').set({ analysis_version_tried: version, reanalyze_requested: false, analysis_batch_failures: 0, analysis_solo_failures: 0 }).where('sha256', '=', sha256).execute();
+  }
+
   /**
    * The analyzer cannot process this executable: unavailable, and not fetched again for it. A binary that
    * already has facts keeps them (a failed re-analysis must not open a detection gap); either way the attempt
@@ -260,10 +297,10 @@ export class BinaryStore {
     const gaveUp: string[] = [];
     for (const part of chunks(shas)) {
       if (!solo) {
-        await this.db.updateTable('binaries').set((eb) => ({ analysis_batch_failures: eb('analysis_batch_failures', '+', 1) })).where('sha256', 'in', part).execute();
+        await this.db.updateTable('binaries').set((eb) => ({ analysis_batch_failures: eb('analysis_batch_failures', '+', 1), ...(version === null ? {} : { analysis_counters_version: version }) })).where('sha256', 'in', part).execute();
         continue;
       }
-      const rows = await this.db.updateTable('binaries').set((eb) => ({ analysis_solo_failures: eb('analysis_solo_failures', '+', 1) }))
+      const rows = await this.db.updateTable('binaries').set((eb) => ({ analysis_solo_failures: eb('analysis_solo_failures', '+', 1), ...(version === null ? {} : { analysis_counters_version: version }) }))
         .where('sha256', 'in', part).returning(['sha256', 'analysis_solo_failures']).execute();
       for (const row of rows) {
         if (row.analysis_solo_failures < MAX_SOLO_FAILURES) continue;
@@ -279,11 +316,12 @@ export class BinaryStore {
     const out = new Set<string>();
     const cutoff = new Date(now.getTime() - retryAfterMs);
     for (const part of chunks(shas)) {
-      const rows = await this.db.selectFrom('binaries').select(['sha256', 'facts_state', 'facts_state_at', 'artifact_size', 'analysis_failed', 'reanalyze_requested']).where('sha256', 'in', part).execute();
+      const rows = await this.db.selectFrom('binaries').select(['sha256', 'facts_state', 'facts_state_at', 'artifact_size', 'analysis_failed', 'reanalyze_requested', 'refetch_requested_at']).where('sha256', 'in', part).execute();
       for (const r of rows) {
         // An admin asked for a re-analysis of bytes that are no longer on disk (the facts stay in use meanwhile).
-        if (r.reanalyze_requested && r.artifact_size === null && (r.facts_state === 'analyzed' || r.facts_state === 'unavailable')) {
-          out.add(r.sha256);
+        // One open request per sha: it is asked for again (by any host) only after the same retry cutoff as other fetches.
+        if (r.reanalyze_requested && r.artifact_size === null && r.facts_state !== 'fetching') {
+          if (r.refetch_requested_at === null || r.refetch_requested_at < cutoff) out.add(r.sha256);
           continue;
         }
         // The analyzer already failed on these bytes: fetching them again (up to 512 MiB) cannot change that.
@@ -301,10 +339,12 @@ export class BinaryStore {
     return Number(row?.total ?? 0);
   }
 
-  /** Stored artifacts that may be evicted (their facts are in, or they are not wanted), least recently seen first. */
-  async evictionCandidates(): Promise<{ sha256: string; size: number }[]> {
-    const rows = await this.db.selectFrom('binaries').select(['sha256', 'artifact_size']).where('artifact_size', 'is not', null).where('facts_state', '!=', 'pending')
-      .orderBy('last_seen_at').execute();
+  /** Stored artifacts that may be evicted (their facts are in, or they are not wanted): those not due for re-analysis first, least recently seen first. */
+  async evictionCandidates(analyzerVersion: string | null = null): Promise<{ sha256: string; size: number }[]> {
+    let query = this.db.selectFrom('binaries').select(['sha256', 'artifact_size']).where('artifact_size', 'is not', null).where('facts_state', '!=', 'pending');
+    // Binaries waiting for their re-analysis go last: evicting one would leave its old facts in place for good.
+    if (analyzerVersion !== null) query = query.orderBy((eb) => eb.case().when(reanalysisDue(eb, analyzerVersion)).then(1).else(0).end());
+    const rows = await query.orderBy('last_seen_at').execute();
     return rows.map((r) => ({ sha256: r.sha256, size: r.artifact_size ?? 0 }));
   }
 
@@ -320,7 +360,11 @@ export class BinaryStore {
   async page(input: { decided?: 'undecided' | 'decided'; running?: boolean; limit: number; cursor?: string }): Promise<{ rows: BinaryRow[]; nextCursor: string | null }> {
     let query = this.db.selectFrom('binaries').selectAll();
     if (input.decided) query = query.where((eb) => (input.decided === 'decided' ? hasDecidingVerdict(eb) : eb.not(hasDecidingVerdict(eb))));
-    if (input.running !== undefined) query = query.where((eb) => (input.running ? runsOnAHost(eb) : eb.not(runsOnAHost(eb))));
+    if (input.running !== undefined) {
+      // Among undecided binaries "running" means needing triage now (see `undecidedNow`); otherwise being in a live host's snapshot.
+      const present = input.decided === 'undecided' ? undecidedNow : runsOnAHost;
+      query = query.where((eb) => (input.running ? present(eb) : eb.not(present(eb))));
+    }
     const cursor = input.cursor ? decodeCursor(input.cursor) : null;
     if (input.cursor && !cursor) throw new Error('invalid cursor');
     if (cursor) query = query.where((eb) => eb.or([eb('last_seen_at', '<', cursor.at), eb.and([eb('last_seen_at', '=', cursor.at), eb('sha256', '<', cursor.key)])]));
@@ -331,10 +375,10 @@ export class BinaryStore {
     return { rows: items, nextCursor: more && last ? encodeCursor({ at: last.last_seen_at, key: last.sha256 }) : null };
   }
 
-  /** Binaries running on a live host (in some host's latest snapshot) without a deciding verdict: exactly what `page({ decided: 'undecided', running: true })` lists. */
+  /** Binaries that need triage now (an undecided, investigable group on a live host) without a deciding verdict: exactly what `page({ decided: 'undecided', running: true })` lists. */
   async countUndecidedRunning(): Promise<number> {
     const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.countAll<number>().as('n'))
-      .where((eb) => runsOnAHost(eb)).where((eb) => eb.not(hasDecidingVerdict(eb))).executeTakeFirst();
+      .where((eb) => undecidedNow(eb)).where((eb) => eb.not(hasDecidingVerdict(eb))).executeTakeFirst();
     return Number(row?.n ?? 0);
   }
 

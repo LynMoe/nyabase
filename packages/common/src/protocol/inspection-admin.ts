@@ -37,7 +37,11 @@ import { z } from 'zod';
 /** `undecided`: no deciding (human or image) verdict; `decided`: has one. */
 export type InspectionBinaryStateFilter = 'undecided' | 'decided' | 'all';
 export const INSPECTION_BINARY_STATE_FILTERS: readonly InspectionBinaryStateFilter[] = ['undecided', 'decided', 'all'];
-/** `true`: running on a live host now (in some host's latest snapshot); `false`: not running anywhere; `all`: both. */
+/**
+ * With `state=undecided`: `true` = needs triage now, i.e. an undecided plain-binary group in the latest evaluation of a live host
+ * (what the overview counts; interpreters such as python3 and binaries decided by a finding are not in it), `false` = the other
+ * undecided binaries, `all` = both. With other states: `true` = in some live host's latest snapshot, `false` = not, `all` = both.
+ */
 export type InspectionBinaryRunningFilter = 'true' | 'false' | 'all';
 export const INSPECTION_BINARY_RUNNING_FILTERS: readonly InspectionBinaryRunningFilter[] = ['true', 'false', 'all'];
 /** Statistics window bounds (days). */
@@ -100,8 +104,8 @@ export interface InspectionOverviewDto {
     /** Active prohibited findings (allowed and grey categories excluded) by category id. */
     prohibitedByCategory: Record<string, number>;
     /**
-     * Binaries running on a live host without a deciding (human / image) verdict: exactly the total
-     * GET /binaries?state=undecided (default running=true) lists.
+     * Binaries that need triage now (an undecided plain-binary group in a live host's latest evaluation) without a
+     * deciding (human / image) verdict: exactly the total GET /binaries?state=undecided (default running=true) lists.
      */
     undecidedBinaries: number;
     /**
@@ -275,14 +279,17 @@ export interface InspectionReanalyzeResponse {
 export interface InspectionStatsDayDto {
   /** YYYY-MM-DD in Asia/Shanghai. */
   date: string;
-  /** Binaries first seen that day, and what became of them (decided: human beats image; model suggestions never decide). */
+  /**
+   * Binaries first seen that day, and what became of them (decided: human beats image; model suggestions never decide).
+   * `newBinariesUndecided`: was an undecided investigable group at some point and has no deciding verdict now.
+   */
   newBinaries: number;
   newBinariesUndecided: number;
   newBinariesDecidedByImage: number;
   newBinariesDecidedByHuman: number;
   /** Human verdicts recorded that day (withdrawn ones included). */
   humanVerdicts: number;
-  /** Investigations finished that day; `auto` = queued by the service itself. */
+  /** Investigations finished that day; `auto` = queued by the service itself. Failures that ended without a model call (binary gone, decided meanwhile) are not counted. */
   investigationsDone: { auto: number; manual: number };
   investigationsFailed: { auto: number; manual: number };
   /** Findings first seen that day by grade (plainly allowed categories left out; findings inactive for 30 days are pruned, so old days may under-count). */

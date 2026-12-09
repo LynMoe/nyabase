@@ -59,7 +59,8 @@ describe.skipIf(!TEST_DATABASE_URL)('re-analysis when the analyzer changes', () 
     await db?.drop();
   });
 
-  it('probes the version at startup without counting it as a batch', () => {
+  it('probes the version at startup without counting it as a batch', async () => {
+    await until(() => t.app.analysis.analyzerVersion !== null);
     expect(t.analyzer.probes).toBe(1);
     expect(t.app.analysis.analyzerVersion).toBe('fake-1');
     expect(t.analyzer.batches).toEqual([]);
@@ -199,8 +200,15 @@ describe.skipIf(!TEST_DATABASE_URL)('undecided counts, facts state and stats', (
     await db?.drop();
   });
 
-  it('the overview counts exactly what the default undecided list shows; not running binaries are opt-in', async () => {
-    const running = await seed(t, 'running-undecided', { running: true, artifact: false });
+  it('the overview counts exactly what the default undecided list shows: undecided groups on live hosts, not every running binary', async () => {
+    // A real evaluation: the fixture's undecided binaries (MYSTERY among them) become "needs triage".
+    const enrollment = await t.app.sensors.createEnrollment(SERVER_A, 'test', NOW);
+    const enrolled = await post(`${t.url}/api/sensor/enroll`, { token: enrollment.token, hostname: 'lab-1', bootId: 'b', sensorVersion: '0.1.0' });
+    const hello = { protocolVersion: 1, sensorVersion: '0.1.0', hostname: 'lab-1', bootId: 'b', capabilities: ['proc', 'artifact'] };
+    await post(`${t.url}/api/sensor/report`, { runId: '44444444-4444-4444-8444-444444444444', seq: 1, hello, dropped: 0, snapshot: fixtureSnapshot(FRPC) }, { authorization: `Bearer ${enrolled.body.credential as string}` });
+    await t.app.idle();
+    // Running (in binary_hosts) but not an undecided group (an interpreter, or decided by a finding): never counted.
+    const runningNotGrouped = await seed(t, 'running-not-grouped', { running: true, artifact: false });
     const runningDecided = await seed(t, 'running-decided', { running: true, artifact: false });
     const stale = await seed(t, 'stale', { artifact: false });
     await t.app.verdicts.add({ sha256: runningDecided, category: 'benign', family: null, by: 'image', producer: 'img', explainsProcess: true, note: '', at: NOW.toISOString() });
@@ -219,14 +227,22 @@ describe.skipIf(!TEST_DATABASE_URL)('undecided counts, facts state and stats', (
     };
     const overview = (await ask<{ counts: InspectionOverviewDto['counts'] }>(t, 'GET', '/overview')).body.counts;
     const defaults = await listed({ state: 'undecided' });
-    expect(defaults).toEqual([running]);
+    expect(defaults).toContain(MYSTERY);
+    expect(defaults).not.toContain(runningNotGrouped);
+    expect(defaults).not.toContain(runningDecided);
     expect(overview.undecidedBinaries).toBe(defaults.length);
     expect(typeof overview.undecidedOtherGroups).toBe('number');
-    expect(await listed({ state: 'undecided', running: 'false' })).toEqual([stale]);
-    expect((await listed({ state: 'undecided', running: 'all' })).sort()).toEqual([running, stale].sort());
+    const others = await listed({ state: 'undecided', running: 'false' });
+    expect(others).toEqual(expect.arrayContaining([runningNotGrouped, stale]));
+    expect(others).not.toContain(MYSTERY);
+    expect((await listed({ state: 'undecided', running: 'all' })).sort()).toEqual([...defaults, ...others].sort());
     expect(await listed({ state: 'decided' })).toEqual([runningDecided]);
-    expect((await listed({})).sort()).toEqual([running, runningDecided, stale].sort());
     expect((await ask(t, 'GET', '/binaries', admin, { running: 'maybe' })).status).toBe(400);
+    // The per-day statistic counts what needed triage at some point and is still undecided; "now" is the same number.
+    const stats = (await ask<InspectionStatsDto>(t, 'GET', '/stats', userAdmin, { days: '1' })).body;
+    expect(stats.undecidedNow).toBe(defaults.length);
+    expect(stats.perDay[0]?.newBinariesUndecided).toBe(defaults.length);
+    expect(stats.perDay[0]?.newBinaries).toBeGreaterThan(defaults.length);
   });
 
   it('shows a decided, never-fetched binary as not_needed instead of pending forever', async () => {
@@ -268,6 +284,7 @@ describe.skipIf(!TEST_DATABASE_URL)('undecided counts, facts state and stats', (
       { sha256: b, state: 'failed', requested_by: 'auto', created_at: at('2026-12-07T17:00:00Z'), finished_at: at('2026-12-07T17:06:00Z') },
       { sha256: c, state: 'done', requested_by: 'root', created_at: at('2026-12-07T10:00:00Z'), finished_at: at('2026-12-07T10:05:00Z') },
     ]).execute();
+    await t.app.db.deleteFrom('findings').execute();
     const base = { server_id: SERVER_A, workload_id: 'nyabase:w', subject_kind: 'binary', subject_label: 'x', family: null, allowed: false, grey: false, eval_id: '00000000-0000-4000-8000-000000000001', kb_version: 'k', evidence: '[]' };
     await t.app.db.insertInto('findings').values([
       { ...base, subject_key: 'f1', category: 'tunnel', grade: 'definite', first_seen_at: at('2026-12-07T17:10:00Z'), last_seen_at: NOW },

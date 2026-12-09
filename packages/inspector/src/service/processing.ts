@@ -4,6 +4,7 @@ import type { InventoryEntry } from '../attribution/nyabase.js';
 import type { LoadedKb } from '../kb/load.js';
 import type { BinaryVerdict } from '../kb/verdicts.js';
 import { subjectId } from '../model/subjects.js';
+import { isInvestigableGroup } from '../pipeline/extract.js';
 import { runPipelineBounded } from '../pipeline/run-bounded.js';
 import type { PipelineResult } from '../pipeline/run.js';
 import type { Db, HostEvaluation } from '../store/db.js';
@@ -186,6 +187,7 @@ export class HostProcessor {
     await deps.findings.applyEvaluation(serverId, randomUUID(), row.taken_at, findingUpserts(result, deps.kb));
     const seen = seenBinaries(snapshot, result);
     await deps.binaries.recordHost(serverId, seen, now);
+    await deps.binaries.markUndecidedSeen(result.report.undecided.filter(isInvestigableGroup).map((g) => g.key), now);
     await this.queueArtifacts(serverId, row.sensor_id, snapshot, result, verdicts, seen, now);
 
     const evaluation: HostEvaluation = {
@@ -235,6 +237,9 @@ export class HostProcessor {
     }
     if (items.length === 0) return;
     const created = await deps.requests.create(sensorId, items, now);
-    if (created) await deps.binaries.setStateKeepingFacts(items.map((i) => i.sha256), 'fetching', now);
+    if (created) {
+      await deps.binaries.setStateKeepingFacts(items.map((i) => i.sha256), 'fetching', now);
+      await deps.binaries.markFetchRequested(items.map((i) => i.sha256), now);
+    }
   }
 }

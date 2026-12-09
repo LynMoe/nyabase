@@ -47,9 +47,12 @@ export class StatsStore {
     const day = (row: { day: string }): DayCounts | undefined => out.get(row.day);
     const tz = STATS_TIMEZONE;
 
-    const binaries = await sql<{ day: string; total: string; human: string; image: string }>`
-      SELECT d::text AS day, count(*) AS total, count(*) FILTER (WHERE human) AS human, count(*) FILTER (WHERE image AND NOT human) AS image
-      FROM (SELECT (b.first_seen_at AT TIME ZONE ${tz})::date AS d, ${sql.raw(DECIDING('human'))} AS human, ${sql.raw(DECIDING('image'))} AS image
+    // "Undecided" = was ever an investigable undecided group (needed triage) and has no deciding verdict now.
+    const binaries = await sql<{ day: string; total: string; human: string; image: string; undecided: string }>`
+      SELECT d::text AS day, count(*) AS total, count(*) FILTER (WHERE human) AS human, count(*) FILTER (WHERE image AND NOT human) AS image,
+        count(*) FILTER (WHERE seen AND NOT human AND NOT image) AS undecided
+      FROM (SELECT (b.first_seen_at AT TIME ZONE ${tz})::date AS d, ${sql.raw(DECIDING('human'))} AS human, ${sql.raw(DECIDING('image'))} AS image,
+              b.undecided_seen_at IS NOT NULL AS seen
             FROM binaries b WHERE b.first_seen_at >= ${since}) x GROUP BY d`.execute(this.db);
     for (const r of binaries.rows) {
       const c = day(r);
@@ -57,7 +60,7 @@ export class StatsStore {
       c.newBinaries = Number(r.total);
       c.newBinariesDecidedByHuman = Number(r.human);
       c.newBinariesDecidedByImage = Number(r.image);
-      c.newBinariesUndecided = c.newBinaries - c.newBinariesDecidedByHuman - c.newBinariesDecidedByImage;
+      c.newBinariesUndecided = Number(r.undecided);
     }
 
     const verdicts = await sql<{ day: string; n: string }>`
@@ -69,7 +72,8 @@ export class StatsStore {
 
     const investigations = await sql<{ day: string; state: 'done' | 'failed'; auto: boolean; n: string }>`
       SELECT (finished_at AT TIME ZONE ${tz})::date::text AS day, state, requested_by = 'auto' AS auto, count(*) AS n
-      FROM investigations WHERE state IN ('done', 'failed') AND finished_at >= ${since} GROUP BY 1, 2, 3`.execute(this.db);
+      FROM investigations WHERE state IN ('done', 'failed') AND finished_at >= ${since}
+        AND coalesce(trace ->> 'quiet', '') <> 'true' GROUP BY 1, 2, 3`.execute(this.db);
     for (const r of investigations.rows) {
       const c = day(r);
       if (!c) continue;
