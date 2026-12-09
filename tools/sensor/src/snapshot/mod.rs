@@ -23,7 +23,7 @@ pub const MAX_PROCESSES: usize = 16_384;
 const MAX_ERRORS: usize = 500;
 const MAX_ERROR_BYTES: usize = 512;
 const MAX_INTERFACES_PER_NETNS: usize = 256;
-const DEFAULT_HASH_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_HASH_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Anchored on path components, like packages/agent/src/container-cgroup.ts.
 pub const DEFAULT_CGROUP_FILTERS: [&str; 2] = [

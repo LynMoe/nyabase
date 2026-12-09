@@ -1,21 +1,41 @@
 //! Artifact worker: serves `artifact.fetch` requests one at a time, streaming the tar into the PUT
 //! (a producer thread writes it into a pipe, so nothing but one executable is ever held in memory).
 
-use crate::fetch::{run_fetch, DEFAULT_MAX_BYTES};
+use crate::fetch::{open_checked, read_chunks, run_fetch_with, Source, DEFAULT_MAX_BYTES};
 use crate::http::Client;
 use crate::model::ArtifactRequest;
+use crate::probe::{ItemStream, Next, Probe};
+use crate::process::hash_deadline;
 use crate::util::log;
 use serde_json::Value;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 /// `INSPECTION_SENSOR_ARTIFACT_MAX_BYTES`.
 pub const ARTIFACT_MAX_BYTES: u64 = 768 * 1024 * 1024;
 /// `INSPECTION_SENSOR_FETCH_MAX_ITEMS`.
 const FETCH_MAX_ITEMS: usize = 16;
+
+/// Deadline for opening / statting one executable; reading it extends it by `hash_deadline(size)`.
+const READ_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Reads still stuck (abandoned but not returned) before new items fail fast instead of spawning more.
+const STUCK_READ_LIMIT: usize = 4;
+/// Assumed minimum upload speed when sizing the PUT's overall bound.
+const UPLOAD_MIN_BYTES_PER_SEC: u64 = 2 * 1024 * 1024;
+const PUT_BASE: Duration = Duration::from_secs(120);
+
+/// Overall bound for one job's PUT: every item may take its full read deadline, then the tar goes
+/// out at the assumed minimum speed.
+fn put_deadline(items: usize) -> Duration {
+    let per_item = READ_OPEN_TIMEOUT + hash_deadline(DEFAULT_MAX_BYTES);
+    PUT_BASE
+        + per_item * items as u32
+        + Duration::from_secs(ARTIFACT_MAX_BYTES / UPLOAD_MIN_BYTES_PER_SEC)
+}
 
 pub struct ArtifactJob {
     pub id: String,
@@ -91,7 +111,111 @@ impl Read for TarStream {
     }
 }
 
-fn start_tar(job: &ArtifactJob, proc_root: PathBuf) -> io::Result<TarStream> {
+/// What the probe thread sends for one item.
+enum Msg {
+    Opened(u64),
+    Chunk(Vec<u8>),
+    Failed(String),
+}
+
+/// Chunks in flight between the probe thread and the tar writer (an abandoned thread holds at most
+/// `CHANNEL_SLOTS + 1` chunks of `CHUNK_BYTES`).
+const CHANNEL_SLOTS: usize = 2;
+
+/// Chunks of one executable, read on a probe thread under a deadline (extended by `hash_deadline(size)`
+/// once the size is known; time the thread spends waiting for the writer is not counted).
+struct GuardedSource {
+    stream: ItemStream<Msg>,
+    size: u64,
+    pid: u32,
+}
+
+impl Source for GuardedSource {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        match self.stream.recv() {
+            Next::Item(Msg::Chunk(c)) => Ok(Some(c)),
+            Next::Item(Msg::Failed(e)) => Err(e),
+            Next::Item(Msg::Opened(_)) | Next::End => Ok(None),
+            Next::TimedOut => Err(format!("pid {}: read timed out", self.pid)),
+        }
+    }
+}
+
+/// Starts reading one item on the probe thread. A stuck read (hung network / FUSE mount) is abandoned
+/// and becomes this item's error; while too many are still stuck, items fail without a read.
+fn open_guarded(
+    probe: &Mutex<Probe>,
+    proc_root: &Path,
+    req: &ArtifactRequest,
+    max_bytes: u64,
+) -> Result<Box<dyn Source>, String> {
+    let pid = req.pid;
+    let stream = {
+        let mut probe = probe.lock().unwrap_or_else(|e| e.into_inner());
+        if probe.at_limit() {
+            return Err(format!(
+                "pid {pid}: not read, {} earlier reads are still stuck",
+                probe.abandoned_threads()
+            ));
+        }
+        let (root, req) = (proc_root.to_path_buf(), req.clone());
+        probe.stream(CHANNEL_SLOTS, move |progress, tx| {
+            let mut exe = match open_checked(&root, &req, max_bytes) {
+                Ok(exe) => exe,
+                Err(e) => {
+                    let _ = tx.send(Msg::Failed(e));
+                    return;
+                }
+            };
+            progress.extend(hash_deadline(exe.size));
+            if tx.send(Msg::Opened(exe.size)).is_err() {
+                return;
+            }
+            let outcome = read_chunks(&mut exe.file, exe.size, pid, Some(progress), |chunk| {
+                let waiting = Instant::now();
+                let sent = tx.send(Msg::Chunk(chunk)).is_ok();
+                progress.postpone(waiting.elapsed());
+                sent
+            });
+            if let Err(e) = outcome {
+                let _ = tx.send(Msg::Failed(e));
+            }
+        })
+    };
+    let Some(mut stream) = stream else {
+        return Err(format!("pid {pid}: read worker unavailable"));
+    };
+    match stream.recv() {
+        Next::Item(Msg::Opened(size)) => Ok(Box::new(GuardedSource { stream, size, pid })),
+        Next::Item(Msg::Failed(e)) => Err(e),
+        Next::Item(Msg::Chunk(_)) | Next::End => {
+            Err(format!("pid {pid}: read failed (worker ended early)"))
+        }
+        Next::TimedOut => Err(format!("pid {pid}: read timed out")),
+    }
+}
+
+fn produce<W: Write>(
+    probe: &Mutex<Probe>,
+    proc_root: &Path,
+    items: &[ArtifactRequest],
+    max_bytes: u64,
+    out: W,
+) -> io::Result<()> {
+    run_fetch_with(items, out, |req| {
+        open_guarded(probe, proc_root, req, max_bytes)
+    })
+}
+
+fn start_tar(
+    job: &ArtifactJob,
+    proc_root: PathBuf,
+    probe: Arc<Mutex<Probe>>,
+) -> io::Result<TarStream> {
     let (pipe, writer) = io::pipe()?;
     let items = job.items.clone();
     let producer = thread::spawn(move || {
@@ -99,7 +223,7 @@ fn start_tar(job: &ArtifactJob, proc_root: PathBuf) -> io::Result<TarStream> {
             inner: io::BufWriter::new(writer),
             left: ARTIFACT_MAX_BYTES,
         };
-        run_fetch(&proc_root, &items, DEFAULT_MAX_BYTES, out)
+        produce(&probe, &proc_root, &items, DEFAULT_MAX_BYTES, out)
     });
     Ok(TarStream {
         pipe,
@@ -113,8 +237,9 @@ pub fn run(
     jobs: Receiver<ArtifactJob>,
     proc_root: PathBuf,
 ) {
+    let probe = Arc::new(Mutex::new(Probe::new(READ_OPEN_TIMEOUT, STUCK_READ_LIMIT)));
     while let Ok(job) = jobs.recv() {
-        let result = start_tar(&job, proc_root.clone())
+        let result = start_tar(&job, proc_root.clone(), probe.clone())
             .map_err(|e| e.to_string())
             .and_then(|tar| {
                 client
@@ -122,6 +247,7 @@ pub fn run(
                         &format!("/api/sensor/artifacts/{}", job.id),
                         &credential,
                         tar,
+                        put_deadline(job.items.len()),
                     )
                     .map_err(|e| e.to_string())
             });
@@ -133,5 +259,113 @@ pub fn run(
             )),
             Err(e) => log(&format!("artifact request {} failed: {e}", job.id)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::hex;
+    use sha2::{Digest, Sha256};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    const STAT: &str = "(x) S 1 0 0 0 0 0 0 0 0 0 1 1 0 0 0 0 1 0 777 0";
+
+    fn proc_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("nyabase-artifacts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn add_pid(root: &Path, pid: u32) -> PathBuf {
+        let d = root.join(pid.to_string());
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("stat"), format!("{pid} {STAT}")).unwrap();
+        d.join("exe")
+    }
+
+    fn req(pid: u32, sha: &str) -> ArtifactRequest {
+        ArtifactRequest {
+            pid,
+            start_ticks: "777".into(),
+            sha256: sha.into(),
+        }
+    }
+
+    fn entries(tar_bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let mut archive = tar::Archive::new(tar_bytes);
+        archive
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let mut e = e.unwrap();
+                let name = e.path().unwrap().to_string_lossy().into_owned();
+                let mut data = Vec::new();
+                e.read_to_end(&mut data).unwrap();
+                (name, data)
+            })
+            .collect()
+    }
+
+    fn mkfifo(path: &Path) {
+        let c = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn a_blocked_read_becomes_an_error_entry_and_the_next_item_and_job_run() {
+        let root = proc_dir("blocked");
+        let good = b"good executable".to_vec();
+        let good_sha = hex(&Sha256::digest(&good));
+        let stuck_sha = "a".repeat(64);
+        // pid 1's exe is a FIFO nobody writes to: open() blocks like a hung FUSE mount.
+        mkfifo(&add_pid(&root, 1));
+        std::fs::write(add_pid(&root, 2), &good).unwrap();
+        let probe = Mutex::new(Probe::new(Duration::from_millis(200), 4));
+        let items = [req(1, &stuck_sha), req(2, &good_sha)];
+
+        let started = std::time::Instant::now();
+        let mut out = Vec::new();
+        produce(&probe, &root, &items, DEFAULT_MAX_BYTES, &mut out).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let got = entries(&out);
+        assert_eq!(got[0], (good_sha.clone(), good.clone()));
+        assert_eq!(got[1].0, "errors.json");
+        let errors = String::from_utf8(got[1].1.clone()).unwrap();
+        assert!(
+            errors.contains(&stuck_sha) && errors.contains("read timed out"),
+            "{errors}"
+        );
+        assert_eq!(probe.lock().unwrap().abandoned_threads(), 1);
+
+        // The next job, on the same probe, still completes.
+        let mut out = Vec::new();
+        produce(&probe, &root, &items[1..], DEFAULT_MAX_BYTES, &mut out).unwrap();
+        assert_eq!(entries(&out)[0], (good_sha, good));
+    }
+
+    #[test]
+    fn stuck_reads_are_bounded_and_later_items_fail_fast() {
+        let root = proc_dir("bounded");
+        for pid in 1..=3 {
+            mkfifo(&add_pid(&root, pid));
+        }
+        let probe = Mutex::new(Probe::new(Duration::from_millis(100), 2));
+        let items: Vec<_> = (1..=3).map(|p| req(p, &format!("{p:0>64}"))).collect();
+        let mut out = Vec::new();
+        produce(&probe, &root, &items, DEFAULT_MAX_BYTES, &mut out).unwrap();
+        let errors = String::from_utf8(entries(&out).pop().unwrap().1).unwrap();
+        assert!(errors.matches("read timed out").count() == 2, "{errors}");
+        assert!(errors.contains("still stuck"), "{errors}");
+        assert_eq!(probe.lock().unwrap().abandoned_threads(), 2);
+    }
+
+    #[test]
+    fn put_deadline_scales_with_the_job() {
+        assert!(put_deadline(16) > put_deadline(1));
+        assert!(put_deadline(1) > Duration::from_secs(600));
     }
 }

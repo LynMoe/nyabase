@@ -138,7 +138,7 @@ fn read_tar(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
-fn fetch_returns_only_matching_hashes() {
+fn fetch_reports_non_matching_hashes() {
     let proc = fixture();
     let good = sha_of_file("frpc");
     let wrong = "0".repeat(64);
@@ -152,8 +152,10 @@ fn fetch_returns_only_matching_hashes() {
     assert!(ok);
     let entries = read_tar(&out);
     let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, [good.as_str(), "errors.json"]);
-    assert_eq!(entries[0].1, b"fake frpc binary\n");
+    // A mismatching executable still gets an entry (its header was written before the hash was known;
+    // the consumer verifies every entry's sha256), and errors.json says why.
+    assert_eq!(names, [wrong.as_str(), good.as_str(), "errors.json"]);
+    assert_eq!(entries[1].1, b"fake frpc binary\n");
     let errors: serde_json::Value = serde_json::from_slice(&entries.last().unwrap().1).unwrap();
     assert_eq!(errors.as_array().unwrap().len(), 2);
 }

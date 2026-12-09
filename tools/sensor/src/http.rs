@@ -140,18 +140,22 @@ impl Client {
         Self::finish(resp)
     }
 
-    /// PUTs a streamed body (chunked: the length is not known up front).
+    /// PUTs a streamed body (chunked: the length is not known up front); the whole exchange is bounded by `overall`.
     pub fn put_stream(
         &self,
         path: &str,
         bearer: &str,
         reader: impl Read + 'static,
+        overall: Duration,
     ) -> Result<Vec<u8>, HttpError> {
         let resp = self
             .agent
             .put(format!("{}{path}", self.base))
             .header("Content-Type", "application/x-tar")
             .header("Authorization", format!("Bearer {bearer}"))
+            .config()
+            .timeout_global(Some(overall))
+            .build()
             .send(ureq::SendBody::from_owned_reader(reader))
             .map_err(|e| HttpError::Transport(e.to_string()))?;
         Self::finish(resp)

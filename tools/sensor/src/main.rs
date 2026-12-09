@@ -13,6 +13,7 @@ mod probe;
 mod procdir;
 mod process;
 mod redact;
+mod redact_shell;
 mod sender;
 mod snapshot;
 mod util;

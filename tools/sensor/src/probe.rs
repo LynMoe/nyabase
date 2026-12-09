@@ -5,7 +5,7 @@
 //! abandoned threads means something is badly wrong and the caller exits so systemd restarts us.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +33,12 @@ impl Progress {
         let at = self.base.elapsed() + extra;
         self.deadline_ms
             .fetch_max(at.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Pushes the deadline back by `by` (time the job spent waiting on its consumer, not on a read).
+    pub fn postpone(&self, by: Duration) {
+        self.deadline_ms
+            .fetch_add(by.as_millis() as u64, Ordering::Relaxed);
     }
 
     fn remaining(&self) -> Duration {
@@ -65,7 +71,45 @@ pub struct Probe {
     timeout: Duration,
     limit: usize,
     live_abandoned: Arc<AtomicUsize>,
+    /// Set when a stream gave up on the worker thread: the next job needs a fresh one.
+    worker_lost: Arc<AtomicBool>,
     worker: Option<Sender<Job>>,
+}
+
+/// What a streamed job has produced so far.
+pub enum Next<T> {
+    Item(T),
+    /// The job finished (or panicked) and dropped its sender.
+    End,
+    /// The deadline passed; the job's thread was abandoned.
+    TimedOut,
+}
+
+/// Receiving end of a job that produces several items under one (extendable) deadline.
+pub struct ItemStream<T> {
+    rx: Receiver<T>,
+    progress: Arc<Progress>,
+    live_abandoned: Arc<AtomicUsize>,
+    worker_lost: Arc<AtomicBool>,
+}
+
+impl<T> ItemStream<T> {
+    pub fn recv(&mut self) -> Next<T> {
+        loop {
+            let left = self.progress.remaining();
+            if left.is_zero() {
+                self.live_abandoned.fetch_add(1, Ordering::Relaxed);
+                self.progress.abandoned.store(true, Ordering::Relaxed);
+                self.worker_lost.store(true, Ordering::Relaxed);
+                return Next::TimedOut;
+            }
+            match self.rx.recv_timeout(left) {
+                Ok(v) => return Next::Item(v),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Next::End,
+            }
+        }
+    }
 }
 
 impl Probe {
@@ -74,6 +118,7 @@ impl Probe {
             timeout,
             limit: abandoned_limit,
             live_abandoned: Arc::new(AtomicUsize::new(0)),
+            worker_lost: Arc::new(AtomicBool::new(false)),
             worker: None,
         }
     }
@@ -81,6 +126,11 @@ impl Probe {
     /// Abandoned worker threads that have not returned yet.
     pub fn abandoned_threads(&self) -> usize {
         self.live_abandoned.load(Ordering::Relaxed)
+    }
+
+    /// True while as many abandoned threads are still stuck as the limit allows.
+    pub fn at_limit(&self) -> bool {
+        self.abandoned_threads() >= self.limit
     }
 
     fn spawn(&self) -> Sender<Job> {
@@ -105,11 +155,48 @@ impl Probe {
         tx
     }
 
+    /// Starts `job` on the worker thread; it sends items through a channel of `bound` slots (so an
+    /// abandoned job holds at most `bound` + 1 items). Not for use together with an unfinished `run`.
+    pub fn stream<T, F>(&mut self, bound: usize, job: F) -> Option<ItemStream<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Progress, SyncSender<T>) + Send + 'static,
+    {
+        if self.worker_lost.swap(false, Ordering::Relaxed) {
+            self.worker = None;
+        }
+        if self.worker.is_none() {
+            self.worker = Some(self.spawn());
+        }
+        let progress = Arc::new(Progress::new(self.timeout));
+        let (tx, rx) = sync_channel(bound);
+        let sent = self.worker.as_ref().is_some_and(|w| {
+            w.send(Job {
+                progress: progress.clone(),
+                run: Box::new(move |p| job(p, tx)),
+            })
+            .is_ok()
+        });
+        if !sent {
+            self.worker = None;
+            return None;
+        }
+        Some(ItemStream {
+            rx,
+            progress,
+            live_abandoned: self.live_abandoned.clone(),
+            worker_lost: self.worker_lost.clone(),
+        })
+    }
+
     pub fn run<T, F>(&mut self, job: F) -> Outcome<T>
     where
         T: Send + 'static,
         F: FnOnce(&Progress) -> T + Send + 'static,
     {
+        if self.worker_lost.swap(false, Ordering::Relaxed) {
+            self.worker = None;
+        }
         if self.worker.is_none() {
             self.worker = Some(self.spawn());
         }

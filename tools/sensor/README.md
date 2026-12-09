@@ -54,8 +54,10 @@ accepted only for 127.0.0.1 / ::1, e.g. an ssh tunnel); the inspector never conn
      to send for 2x the interval it sends a heartbeat (snapshot null) so pending requests still arrive. The response's
      `nextReportInSeconds` becomes the new interval, clamped to 10..3600 s (`--interval` is the initial value, default 60);
   3. **artifacts** serves `artifact.fetch` requests one at a time, so a large upload never delays reports: the same code
-     as `fetch` streams the tar (via a pipe, one executable in memory at a time, at most 768 MiB) into
-     `PUT /api/sensor/artifacts/<id>`. Unknown request kinds are ignored.
+     as `fetch` streams the tar (via a pipe, one 256 KiB chunk in memory at a time, at most 768 MiB) into
+     `PUT /api/sensor/artifacts/<id>`. Each item's read runs on a probe thread with a deadline (30 s to open, plus
+     size / 8 MiB/s); a read that misses it becomes that item's `errors.json` entry ("read timed out") and the tar goes on. At most
+     4 abandoned reads may still be stuck; beyond that items fail fast. The PUT has an overall timeout sized from the job. Unknown request kinds are ignored.
 - Logs go to stderr, one line per event; credentials, tokens and process arguments are never logged. Transient errors
   never end the process; it exits non-zero only on bad flags, an unreadable credential file, or a stopped thread.
 - Test/CI helpers: `--min-interval N` (hidden; lowers the interval clamp below the contract's 10 s) and the integration
@@ -100,7 +102,7 @@ Caps (reported in `truncated` / `errors`, never fatal): 16384 processes globally
 is shared round-robin between containers), 4096 sockets per netns (kept balanced over connected / listening / loopback, so
 a flood of one kind cannot hide the rest), 256 interfaces per netns, 64 libraries per process (512 B per path, 16 KiB per
 process), 8192 fds per process, 500 errors, 32 MiB serialized per snapshot (4 MiB per container; beyond it per-process
-detail and then whole processes are dropped), 256 MiB per hashed file (`--hash-max-bytes`), 8 GiB newly hashed per
+detail and then whole processes are dropped), 1 GiB per hashed file (`--hash-max-bytes`; deadline 5 s + size / 8 MiB/s, at most 180 s), 512 MiB per fetched executable (`--max-bytes`), 8 GiB newly hashed per
 snapshot (cached hashes are free; files are hashed round-robin by container, smallest first).
 
 Blocking reads: per-process reads and hashing run on a probe thread with a deadline (2 s, plus size / 8 MiB/s for hashing).

@@ -229,7 +229,7 @@ fn redact_query(arg: &str) -> String {
         .into_owned()
 }
 
-fn redact_one(arg: &str) -> String {
+pub(crate) fn redact_one(arg: &str) -> String {
     if let Some(caps) = authorization_header().captures(arg) {
         return format!("{}{REDACTED}", &arg[..caps.get(2).map_or(0, |m| m.start())]);
     }
@@ -330,12 +330,79 @@ fn apply_tool_flag(arg: &str, flags: &[&FlagSpec]) -> Option<(String, Option<Pen
     None
 }
 
+/// A short-option cluster (`-sSu user:pw`, `-sSuuser:pw`, `-Bpsecret`): the first character that is one
+/// of the tool's credential flags takes the rest of the cluster as its value, or the next argument if the
+/// cluster ends there (getopt). Characters before it are not interpreted, so a non-credential option
+/// that takes a value (`-hpool`) can be over-redacted; that is accepted. Clusters led by the credential
+/// flag itself (`-uuser`) are handled by `apply_tool_flag`. Other flags are left untouched.
+fn apply_cluster(arg: &str, flags: &[&FlagSpec]) -> Option<(String, Option<Pending>)> {
+    let body = arg.strip_prefix('-')?;
+    if body.len() < 2 || body.starts_with('-') {
+        return None;
+    }
+    for (i, c) in body.char_indices() {
+        if !c.is_ascii_alphanumeric() {
+            return None;
+        }
+        let Some(f) = flags.iter().find(|f| {
+            f.flag.len() == 2 && !f.flag.starts_with("--") && f.flag[1..] == *c.to_string()
+        }) else {
+            continue;
+        };
+        if i == 0 {
+            return None;
+        }
+        let head = &arg[..i + 2];
+        let rest = &body[i + 1..];
+        if rest.is_empty() {
+            return Some((arg.to_string(), f.separate.then_some(Pending::Kind(f.kind))));
+        }
+        if !f.attached {
+            return None;
+        }
+        let (glue, value) = match rest.strip_prefix('=') {
+            Some(v) => ("=", v),
+            None => ("", rest),
+        };
+        return Some((
+            format!("{head}{glue}{}", redact_by_kind(value, f.kind)),
+            None,
+        ));
+    }
+    None
+}
+
 /// Redacts secrets in an argument vector (without capping).
 pub fn redact_argv(args: &[String]) -> Vec<String> {
+    redact_argv_depth(args, 0)
+}
+
+/// `depth` counts nested shell `-c` scripts.
+pub(crate) fn redact_argv_depth(args: &[String], depth: usize) -> Vec<String> {
     let flags = tool_flags(args);
+    let shell = crate::redact_shell::shell_context(args);
     let mut out = Vec::with_capacity(args.len());
     let mut pending: Option<Pending> = None;
+    let mut script_next = false;
     for arg in args {
+        if std::mem::take(&mut script_next) {
+            out.push(crate::redact_shell::redact_script(arg, depth + 1));
+            continue;
+        }
+        if shell {
+            if crate::redact_shell::is_command_flag(arg) {
+                out.push(arg.clone());
+                script_next = true;
+                continue;
+            }
+            if let Some(script) = arg.strip_prefix("--command=") {
+                out.push(format!(
+                    "--command={}",
+                    crate::redact_shell::redact_script(script, depth + 1)
+                ));
+                continue;
+            }
+        }
         match pending.take() {
             Some(Pending::Kind(kind)) => {
                 out.push(redact_by_kind(arg, kind));
@@ -347,7 +414,9 @@ pub fn redact_argv(args: &[String]) -> Vec<String> {
             }
             _ => {}
         }
-        if let Some((text, next)) = apply_tool_flag(arg, &flags) {
+        if let Some((text, next)) =
+            apply_tool_flag(arg, &flags).or_else(|| apply_cluster(arg, &flags))
+        {
             out.push(text);
             pending = next;
             continue;
