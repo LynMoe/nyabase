@@ -1,4 +1,5 @@
 import type {
+  InspectionBinaryRunningFilter,
   InspectionBinaryStateFilter,
   InspectionDisposition,
   InspectionEvidenceSource,
@@ -66,6 +67,7 @@ export const FACTS_STATE_LABEL = {
   fetching: '获取中',
   analyzed: '已分析',
   unavailable: '无法获取',
+  not_needed: '无需分析（已由镜像或人工判定）',
 } as const;
 
 export const VERDICT_BY_LABEL: Record<InspectionVerdictDto['by'], string> = {
@@ -84,6 +86,12 @@ export const BINARY_STATES = [
   { value: 'all', label: '全部' },
 ] as const satisfies readonly { value: InspectionBinaryStateFilter; label: string }[];
 export type BinaryStateFilter = InspectionBinaryStateFilter;
+
+/** Undecided list only: `true` (the API default there) = running now, `all` = also binaries seen earlier. */
+export const BINARY_RUNNING_OPTIONS = [
+  { value: 'true', label: '仅运行中' },
+  { value: 'all', label: '全部' },
+] as const satisfies readonly { value: InspectionBinaryRunningFilter; label: string }[];
 
 /** Filters a link into the findings list can preset. */
 export function parseFindingsSearch(search: Record<string, unknown>): { grade?: InspectionGrade; category?: string } {

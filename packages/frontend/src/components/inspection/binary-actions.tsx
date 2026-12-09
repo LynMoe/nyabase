@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Gavel, Microscope, Undo2 } from 'lucide-react';
-import type { InspectionBinaryDto, InspectionKbDto } from '@nyabase/common';
+import { Gavel, Microscope, RefreshCw, Undo2 } from 'lucide-react';
+import type { InspectionBinaryDto, InspectionKbDto, InspectionReanalyzeResponse } from '@nyabase/common';
 import { useActionMutation } from '../../hooks/use-action-mutation.js';
 import { api } from '../../lib/api.js';
+import { ApiError } from '../../lib/api-error.js';
 import { INSPECTION_API } from '../../lib/inspection.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { ACCESS } from '../../lib/route-access.js';
@@ -34,6 +35,21 @@ export function BinaryActions({ binary, kb }: { binary: InspectionBinaryDto; kb:
     successTitle: '已排队',
     errorTitle: '请求模型调查失败',
   });
+  const reanalyze = useActionMutation({
+    mutationFn: async () => {
+      try {
+        return await api.post<InspectionReanalyzeResponse>(`${base}/reanalyze`);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'REANALYZE_UNAVAILABLE') {
+          throw new Error('程序文件已不在，且没有在任何主机上运行，无法重新分析');
+        }
+        throw error;
+      }
+    },
+    successTitle: (_variables, result) => (result.mode === 'fetch' ? '已请求重新取回该程序，取回后会重新分析' : '已排队重新分析'),
+    errorTitle: '重新分析失败',
+    onSuccess: refresh,
+  });
   if (!canManage) return null;
   const human = binary.verdict?.by === 'human';
   const existing = human && binary.verdict
@@ -52,6 +68,9 @@ export function BinaryActions({ binary, kb }: { binary: InspectionBinaryDto; kb:
       ) : null}
       <Button variant="outline" disabled={investigate.isPending} onClick={() => investigate.mutate()}>
         <Microscope className="h-4 w-4" />请求模型调查
+      </Button>
+      <Button variant="outline" disabled={reanalyze.isPending} onClick={() => reanalyze.mutate()}>
+        <RefreshCw className="h-4 w-4" />重新分析
       </Button>
       {judging ? (
         <VerdictFormDialog sha256={binary.sha256} kb={kb} open onOpenChange={setJudging} initial={existing} />

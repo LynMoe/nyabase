@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { FileQuestion } from 'lucide-react';
-import type { InspectionBinaryDto } from '@nyabase/common';
+import type { InspectionBinaryDto, InspectionBinaryRunningFilter } from '@nyabase/common';
 import { useInspectionPages } from '../../hooks/use-inspection-pages.js';
-import { BINARY_STATES, type BinaryStateFilter } from '../../lib/inspection.js';
+import { BINARY_RUNNING_OPTIONS, BINARY_STATES, type BinaryStateFilter } from '../../lib/inspection.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { Button } from '../ui/button.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
@@ -18,12 +18,18 @@ import { useInspectionKb } from './use-inspection-kb.js';
 export function BinariesList() {
   const [state, setState] = useState<BinaryStateFilter>('undecided');
   const kb = useInspectionKb().data;
-  const params = { state };
+  const [running, setRunning] = useState<InspectionBinaryRunningFilter>('true');
+  const params = { state, ...(state === 'undecided' && running === 'all' ? { running } : {}) };
   const query = useInspectionPages<InspectionBinaryDto>(queryKeys.inspection.binaries(params), '/binaries', params);
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <div className="space-y-4">
-      <SegmentedFilter label="裁决状态" value={state} onChange={setState} options={BINARY_STATES} />
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedFilter label="裁决状态" value={state} onChange={setState} options={BINARY_STATES} />
+        {state === 'undecided' ? (
+          <SegmentedFilter label="运行状态" value={running} onChange={setRunning} options={BINARY_RUNNING_OPTIONS} />
+        ) : null}
+      </div>
       <InspectionQueryView
         query={query}
         resourceName="二进制"

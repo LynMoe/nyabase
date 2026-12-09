@@ -45,6 +45,7 @@ export function BinaryDetail({ binary, kb }: { binary: InspectionBinaryDetailDto
           <Field label="首次出现" value={new Date(binary.firstSeenAt).toLocaleString('zh-CN')} />
           <Field label="最近出现" value={new Date(binary.lastSeenAt).toLocaleString('zh-CN')} />
           <Field label="分析状态" value={FACTS_STATE_LABEL[binary.factsState]} />
+          {binary.extractorVersion ? <Field label="分析器版本" mono value={binary.extractorVersion} /> : null}
           <Field label="特征" value={binary.facts ? <FactsSummary binary={binary} /> : null} />
         </FieldGrid>
       </SectionCard>

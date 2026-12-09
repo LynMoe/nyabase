@@ -28,12 +28,14 @@ vi.mock('../../lib/api.js', async (importOriginal) => ({
 
 const { BinaryActions } = await import('./binary-actions.js');
 const { VerdictFormDialog } = await import('./verdict-form-dialog.js');
+const { Toaster } = await import('../ui/toaster.js');
+const { ApiError } = await import('../../lib/api-error.js');
 const { useAuthStore } = await import('../../store/auth.js');
 
 const SHA = 'ab'.repeat(32);
 const binary = (verdict: InspectionBinaryDto['verdict']): InspectionBinaryDto => ({
   sha256: SHA, exePaths: ['/usr/bin/x'], processCount: 1, workloadCount: 1, firstSeenAt: '2026-12-01T00:00:00Z',
-  lastSeenAt: '2026-12-01T00:00:00Z', factsState: 'analyzed', facts: null, verdict, suggestion: null,
+  lastSeenAt: '2026-12-01T00:00:00Z', factsState: 'analyzed', extractorVersion: null, facts: null, verdict, suggestion: null,
 });
 const human = {
   category: 'tunnel', family: 'tailscale', by: 'human', producer: 'root', explainsProcess: true, note: 'vpn', at: '2026-12-01T00:00:00Z',
@@ -81,6 +83,31 @@ describe('BinaryActions role gating', () => {
     expect(del).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: '撤销裁决' }));
     await waitFor(() => expect(del).toHaveBeenCalledWith(`/admin/inspection/binaries/${SHA}/verdict`));
+  });
+});
+
+describe('BinaryActions reanalyze', () => {
+  it('posts to the reanalyze endpoint and refreshes inspection queries', async () => {
+    signIn(Role.Admin);
+    post.mockResolvedValueOnce({ queued: true, mode: 'fetch' });
+    renderWithClient(<><BinaryActions binary={binary(null)} kb={kb} /><Toaster /></>);
+    fireEvent.click(screen.getByRole('button', { name: '重新分析' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`/admin/inspection/binaries/${SHA}/reanalyze`));
+    expect(await screen.findByText('已请求重新取回该程序，取回后会重新分析')).toBeTruthy();
+  });
+
+  it('reports an unavailable binary in plain words', async () => {
+    signIn(Role.Admin);
+    post.mockRejectedValueOnce(new ApiError(409, 'REANALYZE_UNAVAILABLE', 'x'));
+    renderWithClient(<><BinaryActions binary={binary(null)} kb={kb} /><Toaster /></>);
+    fireEvent.click(screen.getByRole('button', { name: '重新分析' }));
+    expect(await screen.findByText('程序文件已不在，且没有在任何主机上运行，无法重新分析')).toBeTruthy();
+  });
+
+  it('is hidden from a user admin', () => {
+    signIn(Role.UserAdmin);
+    renderWithClient(<BinaryActions binary={binary(null)} kb={kb} />);
+    expect(screen.queryByRole('button', { name: '重新分析' })).toBeNull();
   });
 });
 

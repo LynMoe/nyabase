@@ -19,6 +19,7 @@ export const queryKeys = {
   inspection: {
     all: ['inspection'] as const,
     overview: ['inspection', 'overview'] as const,
+    stats: (days: number) => ['inspection', 'stats', days] as const,
     kb: ['inspection', 'kb'] as const,
     sensors: ['inspection', 'sensors'] as const,
     findings: (filters: object) => ['inspection', 'findings', filters] as const,

@@ -6,6 +6,7 @@ import { Badge } from '../ui/badge.js';
 import { MetricTile, SectionCard } from '../layout/section-card.js';
 import { GRADES, GRADE_LABEL, GRADE_VARIANT, categoryName } from '../../lib/inspection.js';
 import { relativeTime } from '../../lib/utils.js';
+import { ShadowStats } from './shadow-stats.js';
 import { SensorsTable } from './sensors-table.js';
 
 export function ShadowModeBanner() {
@@ -29,7 +30,8 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile icon={Boxes} label="工作负载" value={String(counts.workloads)} sub="巡查范围内的容器" />
         <MetricTile icon={Activity} label="进程" value={String(counts.processes)} sub="最近一次快照" />
-        <MetricTile icon={FileQuestion} label="未裁决对象" value={String(counts.undecidedBinaries)} sub="二进制，解释器按脚本分开计" />
+        <MetricTile icon={FileQuestion} label="未定论程序（运行中）" value={String(counts.undecidedBinaries)} sub="正在运行、尚无人工或镜像裁决的二进制" />
+        <MetricTile icon={FileQuestion} label="未定论脚本与无哈希进程组" value={String(counts.undecidedOtherGroups)} sub="解释器脚本与没有程序哈希的进程" />
         <MetricTile icon={Hourglass} label="待取样文件" value={String(counts.artifactsPending)} sub="等待传感器上传" />
       </div>
       <SectionCard title="活跃发现" description="最近一次快照里仍在的发现，按置信度分级" testId="inspection-active-findings">
@@ -64,6 +66,7 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
           </ul>
         )}
       </SectionCard>
+      <ShadowStats />
       <SectionCard
         title="传感器"
         flush
