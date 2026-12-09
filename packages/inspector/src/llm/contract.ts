@@ -71,7 +71,7 @@ export type CaseContext = z.infer<typeof zCaseContext>;
  */
 export const zEvalCase = z.object({
   id: z.string(),
-  /** Where it came from: "a800-1 pilot", "corpus: frp 0.61 renamed", … */
+  /** Where it came from: "pilot host", "corpus: frp 0.61 renamed", … */
   origin: z.string(),
   label: z.object({
     category: z.string(),
