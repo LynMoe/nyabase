@@ -8,7 +8,7 @@ const CHUNK = 1000;
 function toVerdict(row: Selectable<VerdictsTable>): BinaryVerdict {
   return {
     sha256: row.sha256, category: row.category, family: row.family, by: row.by, producer: row.producer,
-    explainsProcess: row.explains_process, note: row.note, at: row.at.toISOString(),
+    explainsProcess: row.explains_process, note: row.note, confidence: row.confidence, at: row.at.toISOString(),
   };
 }
 
@@ -19,7 +19,7 @@ export class VerdictStore {
   async add(verdict: BinaryVerdict): Promise<void> {
     await this.db.insertInto('verdicts').values({
       sha256: verdict.sha256, category: verdict.category, family: verdict.family, by: verdict.by, producer: verdict.producer,
-      explains_process: verdict.explainsProcess, note: verdict.note, at: verdict.at,
+      explains_process: verdict.explainsProcess, note: verdict.note, confidence: verdict.confidence ?? null, at: verdict.at,
     }).execute();
   }
 
@@ -34,7 +34,7 @@ export class VerdictStore {
           .where((eb) => (v.family === null ? eb('family', 'is', null) : eb('family', '=', v.family))).executeTakeFirst();
         if (same) continue;
         await trx.insertInto('verdicts').values({
-          sha256: v.sha256, category: v.category, family: v.family, by: v.by, producer: v.producer, explains_process: v.explainsProcess, note: v.note, at: v.at,
+          sha256: v.sha256, category: v.category, family: v.family, by: v.by, producer: v.producer, explains_process: v.explainsProcess, note: v.note, confidence: v.confidence ?? null, at: v.at,
         }).execute();
         added += 1;
       }

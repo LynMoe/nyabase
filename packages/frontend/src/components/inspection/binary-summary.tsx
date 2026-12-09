@@ -30,7 +30,7 @@ export function VerdictLine({
         {verdict.explainsProcess ? <Badge variant="secondary" className="font-normal">决定进程行为</Badge> : null}
       </div>
       <p className="text-xs text-muted-foreground">
-        {VERDICT_BY_LABEL[verdict.by]}：{verdict.producer}
+        {VERDICT_BY_LABEL[verdict.by]}：{verdict.producer}{suggestion && verdict.confidence !== null ? `（置信度 ${verdict.confidence}）` : ''}
       </p>
     </div>
   );

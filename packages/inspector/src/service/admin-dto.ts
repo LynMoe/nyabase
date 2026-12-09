@@ -1,5 +1,5 @@
 import type {
-  InspectionBinaryDto, InspectionEvidenceDto, InspectionFindingDto, InspectionInventory, InspectionProcessDto, InspectionSensorDto,
+  InspectionBinaryDto, InspectionBinaryTriageDto, InspectionEvidenceDto, InspectionFindingDto, InspectionInventory, InspectionProcessDto, InspectionSensorDto,
   InspectionVerdictDto, InspectionWorkloadRefDto, InspectionSnapshot,
 } from '@nyabase/common';
 import type { LoadedKb } from '../kb/load.js';
@@ -89,7 +89,7 @@ export function findingDto(row: FindingRow, kb: LoadedKb, view: InventoryView): 
 }
 
 export function verdictDto(v: BinaryVerdict): InspectionVerdictDto {
-  return { category: v.category, family: v.family, by: v.by, producer: v.producer, explainsProcess: v.explainsProcess, note: v.note, at: v.at };
+  return { category: v.category, family: v.family, by: v.by, producer: v.producer, explainsProcess: v.explainsProcess, note: v.note, confidence: v.confidence ?? null, at: v.at };
 }
 
 function factsSummary(facts: Record<string, unknown> | null): InspectionBinaryDto['facts'] {
@@ -105,7 +105,7 @@ function factsSummary(facts: Record<string, unknown> | null): InspectionBinaryDt
   };
 }
 
-export function binaryDto(row: BinaryRow, effective: BinaryVerdict | undefined, suggestion: BinaryVerdict | undefined): InspectionBinaryDto {
+export function binaryDto(row: BinaryRow, effective: BinaryVerdict | undefined, suggestion: BinaryVerdict | undefined, triage: InspectionBinaryTriageDto): InspectionBinaryDto {
   const verdict = effective && effective.by !== 'model' ? effective : undefined;
   // A decided binary is never fetched (the database keeps `pending`); a stored executable is still analyzed.
   const notNeeded = row.facts_state === 'pending' && verdict !== undefined && row.artifact_size === null;
@@ -121,6 +121,7 @@ export function binaryDto(row: BinaryRow, effective: BinaryVerdict | undefined, 
     facts: factsSummary(row.facts),
     verdict: verdict ? verdictDto(verdict) : null,
     suggestion: suggestion ? verdictDto(suggestion) : null,
+    triage,
   };
 }
 

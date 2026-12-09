@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { Activity, Boxes, FileQuestion, Hourglass, ScanSearch, TriangleAlert } from 'lucide-react';
+import { Activity, Boxes, Bot, FileQuestion, Hourglass, ListChecks, ScanSearch, TriangleAlert } from 'lucide-react';
 import type { InspectionKbDto, InspectionOverviewDto } from '@nyabase/common';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
@@ -30,8 +30,10 @@ export function InspectionOverview({ overview, kb }: { overview: InspectionOverv
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile icon={Boxes} label="工作负载" value={String(counts.workloads)} sub="巡查范围内的容器" />
         <MetricTile icon={Activity} label="进程" value={String(counts.processes)} sub="最近一次快照" />
-        <MetricTile icon={FileQuestion} label="待分诊程序" value={String(counts.undecidedBinaries)} sub="正在运行、规则判不了、尚无人工或镜像裁决的二进制（不含解释器）" />
-        <MetricTile icon={FileQuestion} label="未定论脚本与无哈希进程组" value={String(counts.undecidedOtherGroups)} sub="解释器脚本与没有程序哈希的进程" />
+        <MetricTile icon={FileQuestion} label="待分诊" value={String(counts.triage.needed)} sub="需要人看的程序：行为异常，或联网却没有任何说法且模型不会再看（不含解释器）" />
+        <MetricTile icon={Hourglass} label="等待分析" value={String(counts.triage.awaiting)} sub="联网但还没有说法，模型分析已排队或即将进行" />
+        <MetricTile icon={ListChecks} label="自动归类" value={String(counts.triage.auto)} sub="无对外网络，或有允许类别的说法且行为符合" />
+        <MetricTile icon={Bot} label="待分诊脚本与无哈希进程组" value={String(counts.triage.neededScripts)} sub={`解释器脚本与没有程序哈希的进程；另有 ${counts.triage.autoScripts} 组自动归类`} />
         <MetricTile icon={Hourglass} label="待取样文件" value={String(counts.artifactsPending)} sub="等待传感器上传" />
       </div>
       <SectionCard title="活跃发现" description="最近一次快照里仍在的发现，按置信度分级" testId="inspection-active-findings">

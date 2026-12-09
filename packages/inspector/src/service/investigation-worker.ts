@@ -6,9 +6,10 @@ import type { ChatClient } from '../llm/client.js';
 import { investigate, verdictSuggestion } from '../llm/investigate.js';
 import { isInvestigableGroup } from '../pipeline/extract.js';
 import type { UndecidedGroup } from '../pipeline/groups.js';
+import { TriageStatus } from '../pipeline/triage-types.js';
 import type { BinaryStore } from '../store/binaries.js';
 import { stripNul, type Db } from '../store/db.js';
-import { AUTO_REQUESTER, type InvestigationStore } from '../store/misc.js';
+import { AUTO_REQUESTER, type InvestigationReason, type InvestigationStore } from '../store/misc.js';
 import { liveSnapshots } from '../store/sensors.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import { errorText, type Log } from './log.js';
@@ -38,6 +39,7 @@ export interface InvestigationWorkerDeps {
   binaries: BinaryStore;
   verdicts: VerdictStore;
   inventory: ProcessingDeps['inventory'];
+  triage?: ProcessingDeps['triage'];
   processor: HostProcessor;
   client: ChatClient;
   model: string;
@@ -99,12 +101,15 @@ export class InvestigationWorker {
           }
           const next = await investigations.claim(this.deps.model);
           if (!next) break;
-          if (next.requestedBy === AUTO_REQUESTER && !(await investigations.autoCandidates([next.sha256], this.deps.model, this.now(), true)).length) {
+          const wanted = next.reason === 'flagged'
+            ? () => investigations.flaggedCandidates([next.sha256], this.now(), true)
+            : () => investigations.autoCandidates([next.sha256], this.deps.model, this.now(), true);
+          if (next.requestedBy === AUTO_REQUESTER && !(await wanted()).length) {
             // Queued by the service, but meanwhile decided, suggested or investigated: no model call.
             await investigations.finish(next.id, 'failed', null, { error: 'no longer wanted', quiet: true }, this.now());
             continue;
           }
-          await this.run(next.id, next.sha256);
+          await this.run(next.id, next.sha256, next.reason);
         }
       } catch (error) {
         // A database error must not escape as an unhandled rejection: log, back off, try again.
@@ -120,24 +125,24 @@ export class InvestigationWorker {
     this.timer.unref();
   }
 
-  private async findGroup(sha256: string): Promise<UndecidedGroup | null> {
+  /** Each live host's undecided groups, evaluated one host at a time (the search stops at the first match). */
+  private async *hostGroups(sha256: string): AsyncGenerator<readonly UndecidedGroup[]> {
     const { deps } = this;
     for (const serverId of await deps.binaries.hostsRunning(sha256)) {
       const row = await liveSnapshots(deps.db).select('host_snapshots.snapshot').where('host_snapshots.server_id', '=', serverId).executeTakeFirst();
       if (!row) continue;
       const { result } = await evaluateSnapshot(deps, zInspectionSnapshot.parse(row.snapshot), this.now());
-      const group = result.report.undecided.find((g) => g.key === sha256 && isInvestigableGroup(g));
-      if (group) return group;
+      yield result.report.undecided;
     }
-    return null;
   }
 
-  private async run(id: number, sha256: string): Promise<void> {
+  private async run(id: number, sha256: string, reason: InvestigationReason): Promise<void> {
     const { deps } = this;
     try {
-      const group = await this.findGroup(sha256);
-      if (!group) {
-        await deps.investigations.finish(id, 'failed', null, { error: 'the binary is not running undecided anywhere', quiet: true }, this.now());
+      const group = await investigationGroup(this.hostGroups(sha256), sha256, reason);
+      if (group === null || group === 'undecided') {
+        const error = group === null ? 'the binary is not running undecided anywhere' : 'the binary is no longer flagged';
+        await deps.investigations.finish(id, 'failed', null, { error, quiet: true }, this.now());
         return;
       }
       const { bundle, context } = groupCase(group);
@@ -160,4 +165,19 @@ export class InvestigationWorker {
       await deps.investigations.finish(id, 'failed', null, { error: stripNul(errorText(error)) }, this.now());
     }
   }
+}
+
+/**
+ * The group to investigate among the live hosts' undecided groups. A `flagged` investigation needs a host where the binary is flagged
+ * (it can be flagged on one host and quiet on another); `undecided` = some host has it undecided but none flagged it; null = no host.
+ */
+export async function investigationGroup(hosts: AsyncIterable<readonly UndecidedGroup[]>, sha256: string, reason: InvestigationReason): Promise<UndecidedGroup | 'undecided' | null> {
+  let undecided = false;
+  for await (const groups of hosts) {
+    const group = groups.find((g) => g.key === sha256 && isInvestigableGroup(g));
+    if (!group) continue;
+    if (reason !== 'flagged' || group.triage.status === TriageStatus.Flagged) return group;
+    undecided = true;
+  }
+  return undecided ? 'undecided' : null;
 }

@@ -1,6 +1,6 @@
 import {
-  INSPECTION_BINARY_RUNNING_FILTERS, INSPECTION_BINARY_STATE_FILTERS, INSPECTION_PAGE_DEFAULT_LIMIT, INSPECTION_PAGE_MAX_LIMIT, zInspectionSnapshot,
-  type InspectionBinaryDetailDto, type InspectionBinaryDto, type InspectionBinaryRunningFilter, type InspectionBinaryStateFilter, type InspectionFindingDetailDto, type InspectionKbDto,
+  INSPECTION_BINARY_RUNNING_FILTERS, INSPECTION_BINARY_TRIAGE_FILTERS, INSPECTION_BINARY_STATE_FILTERS, INSPECTION_PAGE_DEFAULT_LIMIT, INSPECTION_PAGE_MAX_LIMIT, zInspectionSnapshot,
+  type InspectionBinaryDetailDto, type InspectionBinaryDto, type InspectionBinaryRunningFilter, type InspectionBinaryTriageFilter, type InspectionBinaryStateFilter, type InspectionFindingDetailDto, type InspectionKbDto,
   type InspectionOverviewDto, type InspectionPage, type InspectionProcessDto, type InspectionSnapshot, type InspectionWorkloadRefDto,
 } from '@nyabase/common';
 import { NyabaseAttribution } from '../attribution/nyabase.js';
@@ -13,6 +13,8 @@ import type { FindingFilter, FindingRow } from '../store/findings.js';
 import type { AdminDeps } from './admin-deps.js';
 import { InventoryView, binaryDto, evidenceDto, evidenceOf, findingDto, processDto, sensorDto } from './admin-dto.js';
 import { attributionInventory } from './processing.js';
+import { TriageStore } from '../store/triage.js';
+import { mergeTriage, otherGroupCounts, triageContext } from './admin-triage.js';
 import { HttpError } from './http-util.js';
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -39,8 +41,11 @@ async function view(deps: AdminDeps): Promise<InventoryView> {
 
 async function binaryDtos(deps: AdminDeps, rows: BinaryRow[]): Promise<InspectionBinaryDto[]> {
   const shas = rows.map((r) => r.sha256);
-  const [effective, suggestions] = await Promise.all([deps.verdicts.effective(shas), deps.verdicts.latestModelFor(shas)]);
-  return rows.map((r) => binaryDto(r, effective.get(r.sha256), suggestions.get(r.sha256)));
+  const triage = new TriageStore(deps.db);
+  const [effective, suggestions, statuses, entries, v] = await Promise.all([
+    deps.verdicts.effective(shas), deps.verdicts.latestModelFor(shas), triage.statusFor(shas, triageContext(deps)), triage.entriesFor(shas), view(deps),
+  ]);
+  return rows.map((r) => binaryDto(r, effective.get(r.sha256), suggestions.get(r.sha256), mergeTriage(statuses.get(r.sha256) ?? null, entries.get(r.sha256) ?? [], v)));
 }
 
 export async function binaryDtoOf(deps: AdminDeps, sha256: string): Promise<InspectionBinaryDto | null> {
@@ -52,26 +57,28 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
   const now = (deps.now ?? (() => new Date()))();
   const inventory = await deps.inventory.load();
   const v = new InventoryView(inventory?.inventory ?? null);
-  const [sensors, counts, hosts, pending, undecidedBinaries] = await Promise.all([
+  const [sensors, counts, hosts, pending, plain] = await Promise.all([
     deps.sensors.list(), deps.findings.activeCounts(), liveSnapshots(deps.db).select('host_snapshots.evaluation').execute(), deps.requests.pendingCount(),
-    deps.binaries.countUndecidedRunning(),
+    new TriageStore(deps.db).counts(triageContext(deps)),
   ]);
   let workloads = 0;
   let processes = 0;
-  const undecided = new Set<string>();
-  for (const h of hosts) {
-    const evaluation = h.evaluation as HostEvaluation | null;
+  const evaluations = hosts.map((h) => h.evaluation as HostEvaluation | null);
+  for (const evaluation of evaluations) {
     if (!evaluation) continue;
     workloads += evaluation.counts.workloads;
     processes += evaluation.counts.processes;
-    for (const key of evaluation.undecidedKeys) if (!SHA256.test(key)) undecided.add(key);
   }
+  const scripts = otherGroupCounts(evaluations, (key) => SHA256.test(key));
   return {
     mode: 'shadow',
     kbVersion: deps.kb.kb.version,
     inventoryAt: inventory?.receivedAt.toISOString() ?? null,
     sensors: sensors.map((s) => sensorDto(s, v, deps.intervalSeconds, now)),
-    counts: { workloads, processes, activeFindings: counts.byGrade, prohibitedByCategory: counts.prohibitedByCategory, undecidedBinaries, undecidedOtherGroups: undecided.size, artifactsPending: pending },
+    counts: {
+      workloads, processes, activeFindings: counts.byGrade, prohibitedByCategory: counts.prohibitedByCategory, undecidedBinaries: plain.needed, undecidedOtherGroups: scripts.needed, artifactsPending: pending,
+      triage: { needed: plain.needed, awaiting: plain.awaiting, auto: plain.auto, neededScripts: scripts.needed, awaitingScripts: 0, autoScripts: scripts.auto },
+    },
   };
 }
 
@@ -127,12 +134,24 @@ async function pageOrBadCursor<T>(load: () => Promise<T>): Promise<T> {
 export async function listBinaries(deps: AdminDeps, query: Record<string, string>): Promise<InspectionPage<InspectionBinaryDto>> {
   const state = (query.state ?? 'all') as InspectionBinaryStateFilter;
   if (!INSPECTION_BINARY_STATE_FILTERS.includes(state)) throw new HttpError(400, 'INVALID_QUERY', 'state must be undecided, decided or all');
-  const running = (query.running ?? (state === 'undecided' ? 'true' : 'all')) as InspectionBinaryRunningFilter;
+  const running = (query.running ?? (state === 'undecided' && query.triage === undefined ? 'true' : 'all')) as InspectionBinaryRunningFilter;
   if (!INSPECTION_BINARY_RUNNING_FILTERS.includes(running)) throw new HttpError(400, 'INVALID_QUERY', 'running must be true, false or all');
+  const triage = (query.triage ?? 'all') as InspectionBinaryTriageFilter;
+  if (!INSPECTION_BINARY_TRIAGE_FILTERS.includes(triage)) throw new HttpError(400, 'INVALID_QUERY', 'triage must be needed, awaiting, auto or all');
   const limit = pageLimit(query);
-  const page = await pageOrBadCursor(() => deps.binaries.page({
-    ...(state === 'all' ? {} : { decided: state }), ...(running === 'all' ? {} : { running: running === 'true' }), limit, ...(query.cursor ? { cursor: query.cursor } : {}),
-  }));
+  const ctx = triageContext(deps);
+  // A triage scope is about binaries in a live host's latest evaluation: it replaces the `running` default. Without one, `state=undecided`
+  // (no verdict) splits into the needed ones (`running=true`, the default) and the rest (`running=false`): together exactly `running=all`.
+  // A flagged binary that a verdict decides is needed too, but it is listed only by `triage=needed` (the admin page's default).
+  let filter: Parameters<typeof deps.binaries.page>[0] = { limit };
+  if (triage !== 'all') {
+    filter = { ...filter, ...(state === 'all' ? {} : { decided: state }), triage: { status: triage, ctx } };
+  } else if (state === 'undecided' && running !== 'all') {
+    filter = { ...filter, decided: 'undecided', triage: { status: running === 'true' ? 'needed' : 'not-needed', ctx } };
+  } else {
+    filter = { ...filter, ...(state === 'all' ? {} : { decided: state }), ...(running === 'all' ? {} : { running: running === 'true' }) };
+  }
+  const page = await pageOrBadCursor(() => deps.binaries.page({ ...filter, ...(query.cursor ? { cursor: query.cursor } : {}) }));
   return { items: await binaryDtos(deps, page.rows), nextCursor: page.nextCursor };
 }
 

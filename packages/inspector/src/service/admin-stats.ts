@@ -2,6 +2,8 @@ import { INSPECTION_STATS_DEFAULT_DAYS, INSPECTION_STATS_MAX_DAYS, type Inspecti
 import type { KnowledgeBase } from '../kb/format.js';
 import { emptyDay, statsDates, STATS_TIMEZONE, StatsStore } from '../store/stats.js';
 import type { AdminDeps } from './admin-deps.js';
+import { TriageStore } from '../store/triage.js';
+import { triageContext } from './admin-triage.js';
 import { HttpError } from './http-util.js';
 
 /** The benign verdict is "nothing to see": allowed. */
@@ -41,12 +43,13 @@ export async function stats(deps: AdminDeps, query: Record<string, string>): Pro
   const days = statsDays(query);
   const now = (deps.now ?? (() => new Date()))();
   const store = new StatsStore(deps.db);
-  const [perDay, pairs, undecidedNow] = await Promise.all([store.perDay(now, days), store.humanModelPairs(), deps.binaries.countUndecidedRunning()]);
+  const ctx = triageContext(deps);
+  const [perDay, pairs, counts] = await Promise.all([store.perDay(now, days, ctx), store.humanModelPairs(), new TriageStore(deps.db).counts(ctx)]);
   return {
     days,
     timezone: STATS_TIMEZONE,
     perDay: statsDates(now, days).map((date) => ({ date, ...(perDay.get(date) ?? emptyDay()) })),
     modelAgreement: modelAgreement(pairs, deps.kb.kb),
-    undecidedNow,
+    undecidedNow: counts.needed,
   };
 }

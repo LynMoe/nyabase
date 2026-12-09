@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InspectionStatsDto } from '@nyabase/common';
 
 const day = (date: string, newBinaries: number) => ({
-  date, newBinaries, newBinariesUndecided: 1, newBinariesDecidedByImage: 0, newBinariesDecidedByHuman: 0, humanVerdicts: 2,
+  date, newBinaries, newBinariesUndecided: 1, newBinariesDecidedByImage: 0, newBinariesDecidedByHuman: 0, newBinariesAuto: 5, newBinariesNeeded: 1, humanVerdicts: 2,
   investigationsDone: { auto: 3, manual: 1 }, investigationsFailed: { auto: 1, manual: 0 },
   newFindings: { definite: 4, strong: 5, weak: 6 },
 });

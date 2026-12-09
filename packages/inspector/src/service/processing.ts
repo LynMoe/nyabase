@@ -7,7 +7,7 @@ import { subjectId } from '../model/subjects.js';
 import { isInvestigableGroup } from '../pipeline/extract.js';
 import { runPipelineBounded } from '../pipeline/run-bounded.js';
 import type { PipelineResult } from '../pipeline/run.js';
-import type { Db, HostEvaluation } from '../store/db.js';
+import type { Db, HostEvaluation, HostTriageEntry } from '../store/db.js';
 import { json } from '../store/db.js';
 import type { BinaryStore, SeenBinary } from '../store/binaries.js';
 import type { FindingStore, FindingUpsert } from '../store/findings.js';
@@ -15,7 +15,10 @@ import type { ArtifactRequestStore } from '../store/requests.js';
 import { liveSnapshots } from '../store/sensors.js';
 import type { InventoryStore } from '../store/misc.js';
 import type { VerdictStore } from '../store/verdicts.js';
+import { TriageStore } from '../store/triage.js';
+import { TriageStatus, DEFAULT_TRIAGE_MODEL_CONFIDENCE } from '../pipeline/triage-types.js';
 import { errorText, type Log } from './log.js';
+import { DEFAULT_INTERNAL_NETWORKS, peerDirectoryData } from '../pipeline/peer-directory.js';
 
 /*
  * Processing: after each stored snapshot (and whenever facts or verdicts that affect a host change)
@@ -26,6 +29,14 @@ import { errorText, type Log } from './log.js';
  * outstanding per sensor). Single-flight per host: a snapshot that arrives during an evaluation
  * marks the host dirty and is evaluated right after, so bursts coalesce.
  */
+
+export interface TriageSettings {
+  modelConfidence: number;
+  platformPeers: readonly string[];
+  internalNetworks: readonly string[];
+}
+
+export const DEFAULT_TRIAGE_SETTINGS: TriageSettings = { modelConfidence: DEFAULT_TRIAGE_MODEL_CONFIDENCE, platformPeers: [], internalNetworks: DEFAULT_INTERNAL_NETWORKS };
 
 export interface ProcessingDeps {
   db: Db;
@@ -43,6 +54,8 @@ export interface ProcessingDeps {
   /** An executable whose fetch failed or timed out is asked for again after this long. */
   retryAfterMs?: number;
   now?: () => Date;
+  /** Triage settings (config `triage`); defaults when absent. */
+  triage?: TriageSettings;
   /** Called after each evaluation with the sensor's pending request (the analyzer wakes on stored artifacts, not here). */
   onEvaluated?: (serverId: string) => void;
 }
@@ -68,12 +81,16 @@ export function attributionInventory(inventory: InspectionInventory | null): Map
 }
 
 /** Everything a pipeline run over one host's snapshot needs, loaded from the database. */
-export async function evaluateSnapshot(deps: Pick<ProcessingDeps, 'kb' | 'binaries' | 'verdicts' | 'inventory'>, snapshot: InspectionSnapshot, now: Date): Promise<{ result: PipelineResult; verdicts: Map<string, BinaryVerdict> }> {
+export async function evaluateSnapshot(deps: Pick<ProcessingDeps, 'kb' | 'binaries' | 'verdicts' | 'inventory' | 'triage'>, snapshot: InspectionSnapshot, now: Date): Promise<{ result: PipelineResult; verdicts: Map<string, BinaryVerdict> }> {
   const shas = [...new Set(snapshot.processes.map((p) => p.exe?.sha256).filter((s): s is string => typeof s === 'string'))];
+  const triage = deps.triage ?? DEFAULT_TRIAGE_SETTINGS;
   const [verdicts, facts, inventory] = await Promise.all([deps.verdicts.effective(shas), deps.binaries.factsFor(shas), deps.inventory.load()]);
   // In a worker with a deadline: a pathological argv must cost this host's evaluation, not the service.
   const result = await runPipelineBounded(
-    { snapshot, loaded: deps.kb, inventory: attributionInventory(inventory?.inventory ?? null), binaryFacts: facts, verdicts, now },
+    {
+      snapshot, loaded: deps.kb, inventory: attributionInventory(inventory?.inventory ?? null), binaryFacts: facts, verdicts, now,
+      peerData: peerDirectoryData(inventory?.inventory ?? null, triage), triageModelConfidence: triage.modelConfidence,
+    },
     PIPELINE_TIMEOUT_MS,
   );
   return { result, verdicts };
@@ -109,6 +126,14 @@ function findingUpserts(result: PipelineResult, kb: LoadedKb): FindingUpsert[] {
     });
   }
   return [...out.values()];
+}
+
+/** The compact per-group triage kept in the host's evaluation document. */
+export function triageEntries(groups: PipelineResult['report']['undecided']): HostTriageEntry[] {
+  return groups.map((g) => ({
+    key: g.key, sha256: g.sha256, interpreter: g.interpreter, noHash: g.noHash, status: g.triage.status, claim: g.triage.claim, profile: g.triage.profile,
+    clues: g.triage.clues, flags: g.triage.flags, flaggedWorkloads: g.triage.flaggedWorkloads,
+  }));
 }
 
 export class HostProcessor {
@@ -187,14 +212,18 @@ export class HostProcessor {
     await deps.findings.applyEvaluation(serverId, randomUUID(), row.taken_at, findingUpserts(result, deps.kb));
     const seen = seenBinaries(snapshot, result);
     await deps.binaries.recordHost(serverId, seen, now);
-    await deps.binaries.markUndecidedSeen(result.report.undecided.filter(isInvestigableGroup).map((g) => g.key), now);
+    // "Needed triage at some point": classified automatically does not count.
+    await deps.binaries.markUndecidedSeen(result.report.undecided.filter((g) => isInvestigableGroup(g) && g.triage.status !== TriageStatus.Auto).map((g) => g.key), now);
     await this.queueArtifacts(serverId, row.sensor_id, snapshot, result, verdicts, seen, now);
 
     const evaluation: HostEvaluation = {
       counts: { workloads: result.report.counts.workloads, processes: result.report.counts.processes, findings: result.report.counts.findings },
       undecidedKeys: result.report.undecided.map((g) => g.key),
+      triage: triageEntries(result.report.undecided),
     };
     await deps.db.updateTable('host_snapshots').set({ evaluation: json(evaluation), evaluated_at: now }).where('sensor_id', '=', row.sensor_id).where('taken_at', '=', row.taken_at).execute();
+    // Flag episodes read the live evaluations, so they follow the stored evaluation (and precede the automatic investigation that keys on them).
+    await new TriageStore(deps.db).updateFlagEpisodes(result.report.undecided.filter((g) => isInvestigableGroup(g) && g.triage.status === TriageStatus.Flagged).map((g) => g.key), now);
     await this.undecidedListener?.(result.report.undecided);
     deps.onEvaluated?.(serverId);
   }

@@ -24,12 +24,13 @@ function StatsTable({ stats }: { stats: InspectionStatsDto }) {
     <div className="space-y-3">
       <p className="text-sm" data-testid="inspection-agreement">{agreementText(stats.modelAgreement)}</p>
       <div className="overflow-hidden rounded-lg border">
-        <Table className="min-w-[760px]">
+        <Table className="min-w-[860px]">
           <TableHeader>
             <TableRow>
               <TableHead>日期</TableHead>
               <TableHead className="text-right">新程序</TableHead>
               <TableHead className="text-right">其中未定论</TableHead>
+              <TableHead className="text-right">自动归类 / 待分诊</TableHead>
               <TableHead className="text-right">人工裁决</TableHead>
               <TableHead className="text-right">模型调查（自动 / 手动）</TableHead>
               <TableHead className="text-right">新发现（{GRADES.map((grade) => GRADE_LABEL[grade]).join(' / ')}）</TableHead>
@@ -41,6 +42,7 @@ function StatsTable({ stats }: { stats: InspectionStatsDto }) {
                 <TableCell className="whitespace-nowrap tabular-nums">{day.date}</TableCell>
                 <TableCell className="text-right tabular-nums">{day.newBinaries}</TableCell>
                 <TableCell className="text-right tabular-nums">{day.newBinariesUndecided}</TableCell>
+                <TableCell className="text-right tabular-nums">{day.newBinariesAuto} / {day.newBinariesNeeded}</TableCell>
                 <TableCell className="text-right tabular-nums">{day.humanVerdicts}</TableCell>
                 <TableCell className="text-right tabular-nums">
                   {day.investigationsDone.auto} / {day.investigationsDone.manual}

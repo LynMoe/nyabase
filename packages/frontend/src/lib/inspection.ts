@@ -1,6 +1,8 @@
 import type {
-  InspectionBinaryRunningFilter,
   InspectionBinaryStateFilter,
+  InspectionBinaryTriageFilter,
+  InspectionTriageClaimDto,
+  InspectionTriageStatus,
   InspectionDisposition,
   InspectionEvidenceSource,
   InspectionGrade,
@@ -87,11 +89,61 @@ export const BINARY_STATES = [
 ] as const satisfies readonly { value: InspectionBinaryStateFilter; label: string }[];
 export type BinaryStateFilter = InspectionBinaryStateFilter;
 
-/** Undecided list only: `true` (the API default there) = needs triage now (an undecided investigable group in a live snapshot), `all` = every binary without a deciding verdict (also interpreters, binaries decided by findings, binaries seen earlier). */
-export const BINARY_RUNNING_OPTIONS = [
-  { value: 'true', label: '待分诊' },
+/** 「范围」 of the binary list: by triage status (the API's `triage` parameter). */
+export const BINARY_TRIAGE_OPTIONS = [
+  { value: 'needed', label: '待分诊' },
+  { value: 'awaiting', label: '等待分析' },
+  { value: 'auto', label: '自动归类' },
   { value: 'all', label: '全部' },
-] as const satisfies readonly { value: InspectionBinaryRunningFilter; label: string }[];
+] as const satisfies readonly { value: InspectionBinaryTriageFilter; label: string }[];
+
+export const TRIAGE_STATUS_LABEL: Record<InspectionTriageStatus, string> = {
+  needed: '待分诊',
+  awaiting: '等待分析',
+  auto: '自动归类',
+};
+
+export const TRIAGE_STATUS_VARIANT: Record<InspectionTriageStatus, 'destructive' | 'warning' | 'success'> = {
+  needed: 'destructive',
+  awaiting: 'warning',
+  auto: 'success',
+};
+
+/** The kinds of red flag the inspector's triage raises (`TriageFlagKind`); an unknown kind shows as itself. */
+export const TRIAGE_FLAG_LABEL: Record<string, string> = {
+  prohibited_evidence: '违规证据',
+  model_prohibited: '模型判为违规',
+  packed: '加壳 / 高熵',
+  exe_location: '从临时目录或内存运行',
+  deleted_with_network: '程序已删除但仍在联网',
+  masquerade: '伪装成系统进程',
+  exposed_listener: '监听非回环地址',
+  inbound_other_user: '被其他用户的容器连接',
+  inbound_external: '被外部地址连接',
+  outbound_port: '出站到非常规端口',
+  fan_out: '对端过多',
+};
+
+export function triageFlagLabel(kind: string): string {
+  return TRIAGE_FLAG_LABEL[kind] ?? kind;
+}
+
+export const TRIAGE_CLAIM_SOURCE_LABEL: Record<InspectionTriageClaimDto['source'], string> = {
+  verdict: '镜像或人工裁决',
+  model: '模型建议',
+  kb: '知识库线索（不单独算数）',
+};
+
+/** The behaviour profile id as a short Chinese label (`family:x` / `category:x` / `default:native`...). */
+export function triageProfileLabel(profile: string | null, kb: InspectionKbDto | undefined): string {
+  if (profile === null) return '—';
+  const [kind, id = ''] = profile.split(':');
+  if (kind === 'family') return `软件 ${familyName(kb, id) ?? id}`;
+  if (kind === 'category') return `类别 ${categoryName(kb, id)}`;
+  if (id === 'interpreter') return '默认：脚本';
+  if (id === 'identity') return '默认：已裁决程序';
+  return '默认：原生程序';
+}
 
 /** Filters a link into the findings list can preset. */
 export function parseFindingsSearch(search: Record<string, unknown>): { grade?: InspectionGrade; category?: string } {

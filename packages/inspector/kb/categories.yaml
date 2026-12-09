@@ -67,7 +67,7 @@
   allowed: false
   grey: false
   defaultDisposition: stop
-  description: 为他人提供代理、端口转发中转、反向代理或 API 转售的服务端：代理服务端（ssserver、hysteria server、3proxy、tinyproxy）、gost 中转、one-api/new-api 这类把上游大模型额度转售的 API 网关。特征：对外监听，有多个不同来源的入站连接，再转发到其他地址；或网关把请求转发到商业 API 并计费。只监听回环地址（127.0.0.1、::1）、只供本人在本容器内使用的网关或代理（例如本地 litellm、ollama、vllm、给自己的编码代理用的 API 网关）不属于此类：没有为他人提供服务。
+  description: 为他人提供代理、端口转发中转、反向代理或 API 转售的服务端：代理服务端（ssserver、hysteria server、3proxy、tinyproxy）、gost 中转、one-api/new-api 这类把上游大模型额度转售的 API 网关。特征：对外监听，有多个不同来源的入站连接，再转发到其他地址；或网关把请求转发到商业 API 并计费。只监听回环地址（127.0.0.1、::1）、只供本人在本容器内使用的网关或代理（例如本地 litellm、ollama、vllm、给自己的编码代理用的 API 网关）不属于此类：没有为他人提供服务。边界例子：CLIProxyAPI（cli-proxy-api，把自己的编码代理路由到模型 API）自己用允许；对外监听并且有来自其他用户容器或外部地址的连接，就是向他人提供服务，属于此类。
   evidenceNeeded: 服务端进程名或子命令（server、relay）、Go buildinfo（one-api、new-api、gost），并且对外监听、有多个外部来源连接。
   userNotice: 检测到代理/中转/API 转售服务。禁止在容器内向他人提供此类服务，相关进程将被停止。
 - id: mining

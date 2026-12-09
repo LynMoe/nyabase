@@ -150,6 +150,18 @@ describe('container inspection', { skip: enabled ? false : 'inspector not starte
     assert.ok(binary.workloads.some((w) => w.containerId === container.id));
   });
 
+  it('triage: the overview counts by status and every listed binary carries its triage', async () => {
+    const { counts } = await inspection.overview();
+    assert.equal(counts.undecidedBinaries, counts.triage.needed);
+    assert.equal(counts.undecidedOtherGroups, counts.triage.neededScripts);
+    for (const scope of ['needed', 'awaiting', 'auto'] as const) {
+      const page = await inspection.binaries({ triage: scope, limit: 200 });
+      for (const item of page.items) assert.equal(item.triage.status, scope, `${item.sha256} listed under ${scope}`);
+    }
+    const detail = await inspection.binary(frpcSha);
+    assert.ok(Array.isArray(detail.triage.flags) && Array.isArray(detail.triage.clues), 'the binary detail has a triage section');
+  });
+
   it('a mesh VPN finding on the network namespace', async () => {
     const finding = await pollUntil(async () => (await activeFindings()).find((f) => f.category === 'mesh_vpn' && f.subject.kind === 'netns'), {
       what: 'mesh_vpn finding on the netns subject',

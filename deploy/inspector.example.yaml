@@ -23,3 +23,13 @@ model:
   envFile: /var/lib/nyabase-inspector/model.env
   name: null
   maxInvestigationsPerHour: 20
+triage:
+  # A model suggestion counts as a claim of what the program is only at or above this confidence.
+  modelConfidence: 0.75
+  # IPv4 CIDRs of platform infrastructure: connections from the SSH / HTTP proxy hosts to a workload are the
+  # platform's own and never a red flag. Set to the proxy hosts' addresses (a /32 each is fine).
+  platformPeers: []
+  # IPv4 CIDRs of networks inside a workload (nested Docker bridges, private ranges): traffic with them is not external.
+  internalNetworks:
+    - 172.16.0.0/12
+    - 192.168.0.0/16

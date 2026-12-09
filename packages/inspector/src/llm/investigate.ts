@@ -187,6 +187,7 @@ export function verdictSuggestion(
     family,
     producer: model,
     explainsProcess: false,
+    confidence: verdict.confidence,
     note: `${rationale} (confidence ${verdict.confidence})${claimed}`,
     at,
   });

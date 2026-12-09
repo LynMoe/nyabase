@@ -9,6 +9,7 @@ import { SectionCard } from '../layout/section-card.js';
 import { FactsSummary, VerdictLine } from './binary-summary.js';
 import { CopyableSha } from './copy-text.js';
 import { ProcessCard } from './process-list.js';
+import { TriageSection } from './triage-summary.js';
 import { WorkloadRef } from './workload-ref.js';
 
 function FactsJson({ facts }: { facts: Record<string, unknown> | null }) {
@@ -49,6 +50,7 @@ export function BinaryDetail({ binary, kb }: { binary: InspectionBinaryDetailDto
           <Field label="特征" value={binary.facts ? <FactsSummary binary={binary} /> : null} />
         </FieldGrid>
       </SectionCard>
+      <TriageSection triage={binary.triage} kb={kb} />
       <SectionCard title="裁决" description="人工裁决优先于镜像；模型建议不会决定任何事。">
         <div className="space-y-3">
           {binary.verdict ? <VerdictLine verdict={binary.verdict} kb={kb} /> : <p className="text-sm text-muted-foreground">待裁决</p>}

@@ -82,7 +82,7 @@ export class InspectorApp {
 
     this.processor = new HostProcessor({
       db: this.db, kb: this.kb, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests, inventory: this.inventory,
-      log, maxArtifactBytes: config.analyzer.maxArtifactBytes, maxStoredBytes: config.artifacts.maxBytes, ...(now ? { now } : {}),
+      log, maxArtifactBytes: config.analyzer.maxArtifactBytes, maxStoredBytes: config.artifacts.maxBytes, triage: config.triage, ...(now ? { now } : {}),
     });
     this.runner = overrides.analyzer ?? new DockerAnalyzerRunner({
       docker: config.analyzer.docker, image: config.analyzer.image, scratchDir: this.artifacts.tmpDir,
@@ -104,6 +104,7 @@ export class InspectorApp {
       db: this.db, kb: this.kb, sensors: this.sensors, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests,
       inventory: this.inventory, investigations: this.investigations, adminLog, artifacts: this.artifacts, processor: this.processor, log, publicUrl,
       onReanalysisQueued: () => this.analysis.wake(),
+      autoModel: this.investigationWorker && model.autoInvestigate && model.name ? model.name : null,
       intervalSeconds: config.sensor.intervalSeconds, onInvestigationQueued: () => this.investigationWorker?.wake(), ...(now ? { now } : {}),
     });
     this.sensorApi = new SensorApi({
@@ -137,7 +138,7 @@ export class InspectorApp {
     }
     return new InvestigationWorker({
       db: this.db, kb: this.kb, investigations: this.investigations, binaries: this.binaries, verdicts: this.verdicts, inventory: this.inventory,
-      processor: this.processor, client, model: model.name, maxPerHour: model.maxInvestigationsPerHour, artifactsDir: this.artifacts.artifactsDir, log: this.log,
+      processor: this.processor, client, model: model.name, triage: this.config.triage, maxPerHour: model.maxInvestigationsPerHour, artifactsDir: this.artifacts.artifactsDir, log: this.log,
     });
   }
 

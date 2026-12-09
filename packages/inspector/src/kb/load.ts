@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import {
+  zBehaviourConfig,
   zKbCategory,
   zKbEndpoint,
   zKbFamily,
   zKbSignature,
+  type BehaviourConfig,
   type KbCategory,
   type KbEndpoint,
   type KbFamily,
@@ -15,6 +17,7 @@ import {
   type KnowledgeBase,
   type SignatureKind,
 } from './format.js';
+import { behaviourProblems } from './behaviour.js';
 
 /** A knowledge base with the lookups the pipeline needs. */
 export interface LoadedKb {
@@ -89,13 +92,24 @@ export function readKbDir(dir: string): { kb: KnowledgeBase; problems: string[] 
   for (const file of listFiles(join(dir, 'signatures'), '.yaml')) {
     signatures.push(...parseList(`signatures/${file.slice(file.lastIndexOf('/') + 1)}`, read(file), zKbSignature, problems));
   }
+  let behaviour: BehaviourConfig | undefined;
+  const behaviourFile = join(dir, 'behaviour.yaml');
+  if (existsSync(behaviourFile)) {
+    try {
+      const parsed = zBehaviourConfig.safeParse(parseYaml(read(behaviourFile)));
+      if (parsed.success) behaviour = parsed.data;
+      else problems.push(...parsed.error.issues.map((i) => `behaviour.yaml: ${i.path.join('.') || '(root)'}: ${i.message}`));
+    } catch (error) {
+      problems.push(`behaviour.yaml: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+    }
+  }
   const yara: Record<string, string> = {};
   for (const file of listFiles(join(dir, 'yara'), '.yar')) yara[file.slice(file.lastIndexOf('/') + 1)] = read(file);
 
   for (const id of duplicates(categories.map((c) => c.id))) problems.push(`duplicate category id ${id}`);
   for (const id of duplicates(families.map((f) => f.id))) problems.push(`duplicate family id ${id}`);
   for (const id of duplicates(signatures.map((s) => s.id))) problems.push(`duplicate signature id ${id}`);
-  return { kb: { version: hash.digest('hex').slice(0, 16), categories, families, signatures, endpoints, yara }, problems };
+  return { kb: { version: hash.digest('hex').slice(0, 16), categories, families, signatures, endpoints, yara, ...(behaviour ? { behaviour } : {}) }, problems };
 }
 
 /** Category and family references that do not resolve. */
@@ -114,7 +128,7 @@ export function referenceProblems(kb: KnowledgeBase): string[] {
     if (e.family !== null && !families.has(e.family)) problems.push(`endpoint #${index} ${e.value}: unknown family ${e.family}`);
     if (e.category !== null && !categories.has(e.category)) problems.push(`endpoint #${index} ${e.value}: unknown category ${e.category}`);
   });
-  return problems;
+  return [...problems, ...behaviourProblems(kb)];
 }
 
 /** Indexes an in-memory knowledge base (the same code serves the seed and a database copy). */

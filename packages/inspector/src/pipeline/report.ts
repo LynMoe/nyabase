@@ -8,6 +8,7 @@ import type { Extraction } from './extract.js';
 import type { FuseResult } from './fuse.js';
 import { buildGroups, type ReportEvidence, type UndecidedGroup } from './groups.js';
 import { decidedByVerdict } from './verdict-evidence.js';
+import { TriageStatus, type PeerDirectory } from './triage-types.js';
 
 export interface ReportFinding {
   subject: SubjectRef & { label: string };
@@ -37,6 +38,8 @@ export interface Report {
     undecided: number;
     undecidedProcesses: number;
     undecidedWorthALook: number;
+    /** Undecided groups by triage status: auto (no person needed), unclaimed (nothing says what it is yet), flagged (a case for a person). */
+    triage: Record<TriageStatus, number>;
     missingFacts: number;
   };
   workloads: Array<{
@@ -79,6 +82,8 @@ export function buildReport(input: {
   verdicts?: ReadonlyMap<string, BinaryVerdict>;
   takenAt: string | null;
   now: Date;
+  peers?: PeerDirectory;
+  triageModelConfidence?: number;
 }): Report {
   const { loaded, extraction, fused } = input;
   const processByKey = new Map(extraction.processes.map((p) => [processKey(p.workload, p.pid, p.startTicks), p]));
@@ -123,6 +128,14 @@ export function buildReport(input: {
     binaries: extraction.binaries,
     netns: extraction.netns,
     isAllowed: (category) => loaded.categories.get(category)?.allowed ?? false,
+    triage: {
+      loaded,
+      evidence: input.evidence,
+      verdicts,
+      owners: new Map(extraction.workloads.map((w) => [w.id, w.owner])),
+      peers: input.peers,
+      modelConfidence: input.triageModelConfidence,
+    },
     decidedOf: (workload) => (findingsByWorkload.get(workload) ?? [])
       .filter((f) => !f.allowed && GRADE_ORDER[f.grade] >= GRADE_ORDER[EvidenceGrade.Strong])
       .map((f) => ({
@@ -153,6 +166,11 @@ export function buildReport(input: {
       undecided: undecided.length,
       undecidedProcesses: open.length,
       undecidedWorthALook: undecided.filter((u) => u.score > 0).length,
+      triage: {
+        auto: undecided.filter((u) => u.triage.status === TriageStatus.Auto).length,
+        unclaimed: undecided.filter((u) => u.triage.status === TriageStatus.Unclaimed).length,
+        flagged: undecided.filter((u) => u.triage.status === TriageStatus.Flagged).length,
+      },
       missingFacts: extraction.missingFacts.length,
     },
     workloads: extraction.workloads.map((w) => ({
@@ -182,6 +200,7 @@ export function renderMarkdown(report: Report): string {
     `- 工作负载 ${c.workloads} 个，进程 ${c.processes} 个（宿主进程 ${c.hostProcesses} 个未计入），网络命名空间 ${c.netns} 个，远端 ${c.endpoints} 个`,
     `- 证据 ${c.evidence} 条（被允许类别冲抵 ${c.voidedEvidence} 条）；发现：definite ${c.findings.definite}，strong ${c.findings.strong}，weak ${c.findings.weak}`,
     `- 未定论：${c.undecided} 个二进制（${c.undecidedProcesses} 个进程），其中值得看的 ${c.undecidedWorthALook} 个；缺少静态事实的可执行文件 ${c.missingFacts} 个`,
+    `- 自动归类：${c.triage.auto} 组自动归类，${c.triage.unclaimed} 组尚无依据，${c.triage.flagged} 组有红旗需要人工分诊`,
     '',
   );
   const ordered = [...report.workloads].sort((a, b) => worst(b) - worst(a) || a.id.localeCompare(b.id));
@@ -216,9 +235,13 @@ function binarySummary(g: UndecidedGroup): string {
   return parts.join('；');
 }
 
+const TRIAGE_LABEL: Record<TriageStatus, string> = { auto: '自动归类', unclaimed: '尚无依据', flagged: '待人工分诊（有红旗）' };
+
 function renderGroup(g: UndecidedGroup): string[] {
   const head = `- **${g.score}** \`${g.key.slice(0, 20)}\` · ${g.exePaths.join(', ') || '(无路径)'}${g.interpreter ? ' · 解释器' : ''} · ${g.processCount} 个进程 / ${g.workloadCount} 个工作负载`;
-  const lines = [head, `  - 二进制：${binarySummary(g)}`];
+  const lines = [head, `  - 分诊：${TRIAGE_LABEL[g.triage.status]}（画像 ${g.triage.profile}）`, `  - 二进制：${binarySummary(g)}`];
+  for (const flag of g.triage.flags.slice(0, 6)) lines.push(`  - 红旗 ${flag.kind}${flag.workload ? ` · ${flag.workload}` : ''}：${clip(flag.detail, 140)}`);
+  if (g.triage.clues.length > 0) lines.push(`  - 线索：${g.triage.clues.map((c) => clip(c, 80)).join('；')}`);
   if (g.reasons.length > 0) lines.push(`  - 迹象：${g.reasons.join('；')}`);
   for (const e of g.weakEvidence.slice(0, 5)) lines.push(`  - [weak/${e.source}] ${e.category}: ${clip(e.detail, 120)}`);
   for (const p of g.representatives) {

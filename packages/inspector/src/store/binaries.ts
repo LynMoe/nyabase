@@ -1,9 +1,11 @@
 import { sql, type ExpressionBuilder, type Selectable, type Transaction } from 'kysely';
+import type { InspectionTriageStatus } from '@nyabase/common';
 import { zBinaryFacts } from '../analyzers/binary-facts.js';
 import type { BinaryFacts } from '../model/facts.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import type { BinariesTable, Database, Db, FactsState } from './db.js';
 import { json, stripNul } from './db.js';
+import { triageStatusSql, type TriageContext } from './triage.js';
 
 export type BinaryRow = Selectable<BinariesTable>;
 
@@ -62,17 +64,6 @@ function reanalysisDue(eb: ExpressionBuilder<Database, 'binaries'>, version: str
       ]),
     ]),
   ]);
-}
-
-/**
- * The binary is a plain undecided group (key = its sha256: not an interpreter / script group, not hash-less) in the latest
- * evaluation of some live host. Interpreters (python3, bash) never match: their groups are per script.
- */
-export function undecidedNow(_eb?: unknown) {
-  return sql<boolean>`EXISTS (
-    SELECT 1 FROM host_snapshots hs JOIN sensors s ON s.id = hs.sensor_id AND s.revoked_at IS NULL
-    CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(hs.evaluation -> 'undecidedKeys', '[]'::jsonb)) AS k(key)
-    WHERE k.key = binaries.sha256::text)`;
 }
 
 function chunks<T>(list: readonly T[]): T[][] {
@@ -357,13 +348,17 @@ export class BinaryStore {
     return new Set((await this.db.selectFrom('binaries').select('sha256').where('artifact_size', 'is not', null).execute()).map((r) => r.sha256));
   }
 
-  async page(input: { decided?: 'undecided' | 'decided'; running?: boolean; limit: number; cursor?: string }): Promise<{ rows: BinaryRow[]; nextCursor: string | null }> {
+  /**
+   * One page of binaries, newest first. `triage` keeps the binaries with that status (store/triage.ts: the one definition of
+   * needed / awaiting / auto; `not-needed` is everything else, undetermined included); `running` is being in some live host's latest snapshot.
+   */
+  async page(input: { decided?: 'undecided' | 'decided'; running?: boolean; triage?: { status: InspectionTriageStatus | 'not-needed'; ctx: TriageContext }; limit: number; cursor?: string }): Promise<{ rows: BinaryRow[]; nextCursor: string | null }> {
     let query = this.db.selectFrom('binaries').selectAll();
     if (input.decided) query = query.where((eb) => (input.decided === 'decided' ? hasDecidingVerdict(eb) : eb.not(hasDecidingVerdict(eb))));
-    if (input.running !== undefined) {
-      // Among undecided binaries "running" means needing triage now (see `undecidedNow`); otherwise being in a live host's snapshot.
-      const present = input.decided === 'undecided' ? undecidedNow : runsOnAHost;
-      query = query.where((eb) => (input.running ? present(eb) : eb.not(present(eb))));
+    if (input.running !== undefined) query = query.where((eb) => (input.running ? runsOnAHost(eb) : eb.not(runsOnAHost(eb))));
+    if (input.triage) {
+      const { status, ctx } = input.triage;
+      query = query.where(status === 'not-needed' ? sql<boolean>`${triageStatusSql(ctx)} IS DISTINCT FROM 'needed'` : sql<boolean>`${triageStatusSql(ctx)} = ${status}`);
     }
     const cursor = input.cursor ? decodeCursor(input.cursor) : null;
     if (input.cursor && !cursor) throw new Error('invalid cursor');
@@ -373,13 +368,6 @@ export class BinaryStore {
     const items = more ? rows.slice(0, input.limit) : rows;
     const last = items[items.length - 1];
     return { rows: items, nextCursor: more && last ? encodeCursor({ at: last.last_seen_at, key: last.sha256 }) : null };
-  }
-
-  /** Binaries that need triage now (an undecided, investigable group on a live host) without a deciding verdict: exactly what `page({ decided: 'undecided', running: true })` lists. */
-  async countUndecidedRunning(): Promise<number> {
-    const row = await this.db.selectFrom('binaries').select((eb) => eb.fn.countAll<number>().as('n'))
-      .where((eb) => undecidedNow(eb)).where((eb) => eb.not(hasDecidingVerdict(eb))).executeTakeFirst();
-    return Number(row?.n ?? 0);
   }
 
   async countByState(): Promise<Record<FactsState, number>> {

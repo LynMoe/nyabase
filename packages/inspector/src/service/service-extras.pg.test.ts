@@ -47,7 +47,7 @@ describe.skipIf(!TEST_DATABASE_URL)('migrations', () => {
     const local = await createTestDatabase('migrate');
     const pool = createPool(local.url);
     try {
-      expect((await runMigrations(pool)).map((m) => m.version)).toEqual(['000001', '000002', '000003']);
+      expect((await runMigrations(pool)).map((m) => m.version)).toEqual(['000001', '000002', '000003', '000004']);
       expect(await runMigrations(pool)).toEqual([]);
       await pool.query(`UPDATE schema_migrations SET checksum = repeat('0', 64)`);
       await expect(runMigrations(pool)).rejects.toThrow(/no longer matches/);

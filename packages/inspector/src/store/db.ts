@@ -1,5 +1,6 @@
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
+import type { TriageClaim, TriageFlag, TriageStatus } from '../pipeline/triage-types.js';
 
 /*
  * Kysely types of the inspector database (migrations/). jsonb columns are
@@ -42,9 +43,25 @@ export interface ReportReceiptsTable {
   received_at: Generated<Date>;
 }
 
+/** One undecided group's triage as stored in the host's evaluation (compact copy of `UndecidedGroup.triage`). */
+export interface HostTriageEntry {
+  key: string;
+  sha256: string | null;
+  interpreter: boolean;
+  noHash: boolean;
+  status: TriageStatus;
+  claim: TriageClaim | null;
+  profile: string;
+  clues: string[];
+  flags: TriageFlag[];
+  flaggedWorkloads: string[];
+}
+
 export interface HostEvaluation {
   counts: { workloads: number; processes: number; findings: { definite: number; strong: number; weak: number } };
   undecidedKeys: string[];
+  /** Absent in evaluations written before iteration 3 (until the host's next snapshot). */
+  triage?: HostTriageEntry[];
 }
 
 export interface HostSnapshotsTable {
@@ -86,6 +103,8 @@ export interface BinariesTable {
   refetch_requested_at: TsNull;
   analysis_counters_version: ColumnType<string | null, string | null | undefined, string | null>;
   undecided_seen_at: TsNull;
+  /** Start of the current flag episode (migration 000004): a plain binary group flagged in a live evaluation; NULL = not flagged. */
+  flagged_since: TsNull;
 }
 
 export interface BinaryHostsTable {
@@ -105,6 +124,8 @@ export interface VerdictsTable {
   producer: string;
   explains_process: boolean;
   note: string;
+  /** Model confidence 0..1 (model suggestions only, migration 000004). */
+  confidence: ColumnType<number | null, number | null | undefined, number | null>;
   at: Ts;
   created_at: Generated<Date>;
   revoked_at: TsNull;
@@ -147,6 +168,8 @@ export interface InvestigationsTable {
   model: ColumnType<string | null, string | null | undefined, string | null>;
   state: 'queued' | 'running' | 'done' | 'failed';
   requested_by: string;
+  /** Why it was queued (migration 000004). */
+  reason: Generated<'undecided' | 'flagged'>;
   verdict: JsonNull;
   trace: JsonNull;
   created_at: Generated<Date>;

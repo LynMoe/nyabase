@@ -9,6 +9,7 @@ import { extract, type Extraction } from './extract.js';
 import { fuse, type FuseResult } from './fuse.js';
 import { verdictEvidence } from './verdict-evidence.js';
 import { buildReport, type Report } from './report.js';
+import type { PeerDirectory } from './triage-types.js';
 
 export interface PipelineResult {
   extraction: Extraction;
@@ -27,6 +28,10 @@ export interface PipelineInput {
   extraEvidence?: Evidence[];
   /** Binary verdict store (resolved): turned into evidence, and decides the processes it explains. */
   verdicts?: ReadonlyMap<string, BinaryVerdict>;
+  /** Who addresses belong to (containers, platform, internal networks) for triage. Absent = nothing is known: no address is a container / platform / internal. */
+  peers?: PeerDirectory;
+  /** Model confidence needed for a model suggestion to count as a claim in triage (default 0.75). */
+  triageModelConfidence?: number;
 }
 
 /** snapshot (+ binary facts) → facts → evidence → findings → report. Deterministic given `now`. */
@@ -39,6 +44,6 @@ export function runPipeline(input: PipelineInput): PipelineResult {
     ...(input.extraEvidence ?? []),
   ];
   const fused = fuse(extraction, evidence, input.loaded);
-  const report = buildReport({ loaded: input.loaded, extraction, evidence, fused, host: input.snapshot.host, verdicts: input.verdicts, takenAt: input.snapshot.takenAt, now });
+  const report = buildReport({ loaded: input.loaded, extraction, evidence, fused, host: input.snapshot.host, verdicts: input.verdicts, takenAt: input.snapshot.takenAt, now, peers: input.peers, triageModelConfidence: input.triageModelConfidence });
   return { extraction, evidence, fused, report };
 }

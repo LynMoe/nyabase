@@ -103,6 +103,30 @@ export const zKbEndpoint = z.object({
 }).refine((e) => e.family !== null || e.category !== null, { message: 'an endpoint needs a family or a category' });
 export type KbEndpoint = z.infer<typeof zKbEndpoint>;
 
+/*
+ * Behaviour profiles (kb/behaviour.yaml): what a program of a kind is expected to do on the network. Triage
+ * (pipeline/triage.ts) flags behaviour outside the profile of what the program claims to be; it never changes findings.
+ */
+const zPort = z.number().int().min(1).max(65535);
+export const zBehaviourProfile = z.object({
+  /** `loopback`: listening on a non-loopback address is a red flag. */
+  listen: z.enum(['loopback', 'any']),
+  /** Who may connect to its listening ports: `none` (anyone non-loopback is a flag), `own` (own / shared containers, the platform, internal networks), `any`. */
+  inbound: z.enum(['none', 'own', 'any']),
+  /** Outbound ports to external peers (UDP 53 is always fine); `any` = unrestricted. */
+  outboundPorts: z.union([z.literal('any'), z.array(zPort)]),
+  /** More distinct external peers than this is a flag. */
+  maxPeers: z.number().int().min(1),
+}).strict();
+export type BehaviourProfile = z.infer<typeof zBehaviourProfile>;
+
+export const zBehaviourConfig = z.object({
+  defaults: z.object({ native: zBehaviourProfile, interpreter: zBehaviourProfile, identity: zBehaviourProfile }).strict(),
+  categories: z.record(zSlug, zBehaviourProfile).default({}),
+  families: z.record(zSlug, zBehaviourProfile).default({}),
+}).strict();
+export type BehaviourConfig = z.infer<typeof zBehaviourConfig>;
+
 export interface KnowledgeBase {
   /** Content hash of the loaded seed or the database revision. */
   version: string;
@@ -112,4 +136,6 @@ export interface KnowledgeBase {
   endpoints: KbEndpoint[];
   /** YARA sources by file name. */
   yara: Record<string, string>;
+  /** Behaviour profiles; absent = the built-in defaults (kb/behaviour.ts). */
+  behaviour?: BehaviourConfig;
 }

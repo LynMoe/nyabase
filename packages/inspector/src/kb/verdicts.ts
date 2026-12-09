@@ -57,6 +57,8 @@ export const zBinaryVerdict = z.object({
   producer: z.string().min(1),
   explainsProcess: z.boolean().default(false),
   note: z.string().default(''),
+  /** The model's confidence (0..1) in a suggestion; absent / null = none recorded (not a claim for triage). Only meaningful for `by: model`. */
+  confidence: z.number().min(0).max(1).nullable().optional(),
   at: z.iso.datetime({ offset: true }),
 });
 export type BinaryVerdict = z.infer<typeof zBinaryVerdict>;

@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import type { Db } from './db.js';
+import { triageStatusSql, type TriageContext } from './triage.js';
 
 /** Days are Asia/Shanghai (UTC+8, no DST), the operators' calendar. */
 export const STATS_TIMEZONE = 'Asia/Shanghai';
@@ -10,6 +11,8 @@ export interface DayCounts {
   newBinariesUndecided: number;
   newBinariesDecidedByImage: number;
   newBinariesDecidedByHuman: number;
+  newBinariesAuto: number;
+  newBinariesNeeded: number;
   humanVerdicts: number;
   investigationsDone: { auto: number; manual: number };
   investigationsFailed: { auto: number; manual: number };
@@ -18,7 +21,7 @@ export interface DayCounts {
 
 export function emptyDay(): DayCounts {
   return {
-    newBinaries: 0, newBinariesUndecided: 0, newBinariesDecidedByImage: 0, newBinariesDecidedByHuman: 0, humanVerdicts: 0,
+    newBinaries: 0, newBinariesUndecided: 0, newBinariesDecidedByImage: 0, newBinariesDecidedByHuman: 0, newBinariesAuto: 0, newBinariesNeeded: 0, humanVerdicts: 0,
     investigationsDone: { auto: 0, manual: 0 }, investigationsFailed: { auto: 0, manual: 0 }, newFindings: { definite: 0, strong: 0, weak: 0 },
   };
 }
@@ -40,19 +43,21 @@ const DECIDING = (v: string): string => `EXISTS (SELECT 1 FROM verdicts v WHERE 
 export class StatsStore {
   constructor(private readonly db: Db) {}
 
-  async perDay(now: Date, days: number): Promise<Map<string, DayCounts>> {
+  async perDay(now: Date, days: number, ctx: TriageContext): Promise<Map<string, DayCounts>> {
     const dates = statsDates(now, days);
     const since = new Date(Date.parse(`${dates[0]}T00:00:00+08:00`));
     const out = new Map(dates.map((d) => [d, emptyDay()]));
     const day = (row: { day: string }): DayCounts | undefined => out.get(row.day);
     const tz = STATS_TIMEZONE;
 
-    // "Undecided" = was ever an investigable undecided group (needed triage) and has no deciding verdict now.
-    const binaries = await sql<{ day: string; total: string; human: string; image: string; undecided: string }>`
+    // "Undecided" = was ever an investigable undecided group that needed triage (not classified automatically) and has no deciding verdict now;
+    // auto / needed are the binary's triage status now (store/triage.ts).
+    const binaries = await sql<{ day: string; total: string; human: string; image: string; undecided: string; auto: string; needed: string }>`
       SELECT d::text AS day, count(*) AS total, count(*) FILTER (WHERE human) AS human, count(*) FILTER (WHERE image AND NOT human) AS image,
-        count(*) FILTER (WHERE seen AND NOT human AND NOT image) AS undecided
+        count(*) FILTER (WHERE seen AND NOT human AND NOT image) AS undecided,
+        count(*) FILTER (WHERE tstatus = 'auto') AS auto, count(*) FILTER (WHERE tstatus = 'needed') AS needed
       FROM (SELECT (b.first_seen_at AT TIME ZONE ${tz})::date AS d, ${sql.raw(DECIDING('human'))} AS human, ${sql.raw(DECIDING('image'))} AS image,
-              b.undecided_seen_at IS NOT NULL AS seen
+              b.undecided_seen_at IS NOT NULL AS seen, ${triageStatusSql(ctx, 'b.sha256')} AS tstatus
             FROM binaries b WHERE b.first_seen_at >= ${since}) x GROUP BY d`.execute(this.db);
     for (const r of binaries.rows) {
       const c = day(r);
@@ -61,6 +66,8 @@ export class StatsStore {
       c.newBinariesDecidedByHuman = Number(r.human);
       c.newBinariesDecidedByImage = Number(r.image);
       c.newBinariesUndecided = Number(r.undecided);
+      c.newBinariesAuto = Number(r.auto);
+      c.newBinariesNeeded = Number(r.needed);
     }
 
     const verdicts = await sql<{ day: string; n: string }>`

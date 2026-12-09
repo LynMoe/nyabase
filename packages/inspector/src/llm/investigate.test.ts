@@ -130,6 +130,28 @@ describe('bundle', () => {
     expect(bundle.subject).toEqual({ kind: 'binary', key: group!.key });
   });
 
+  it('carries the triage: kinds and ids as trusted facts, the Chinese lines (which quote user text) as untrusted data', () => {
+    const r = new Rng(2);
+    const p = makeProcess(r, { comm: 'tool', argv: ['tool'] });
+    const [group] = buildGroups({ processes: [p], weakEvidenceOf: () => [], binaries: new Map(), netns: [], isAllowed: () => false });
+    const flagged = {
+      ...group!,
+      triage: {
+        status: 'flagged' as const, claim: { category: 'devtools', family: null, source: 'model' as const, confidence: 0.9 }, quiet: false, profile: 'category:devtools',
+        clues: ['模型判断：开发工具（0.90）', `常驻服务 ${'x'.repeat(500)}.service`],
+        flags: [{ kind: 'exposed_listener' as const, workload: 'nyabase:w1', pid: 7, detail: '监听 0.0.0.0:8790' }], flaggedWorkloads: ['nyabase:w1'],
+      },
+    };
+    const bundle = buildGroupBundle(flagged);
+    expect(bundle.trusted.triage).toEqual({
+      status: 'flagged', profile: 'category:devtools', claim: flagged.triage.claim, quiet: false,
+      flags: [{ kind: 'exposed_listener', workload: 'nyabase:w1', pid: 7 }], flaggedWorkloads: ['nyabase:w1'],
+    });
+    expect(bundle.untrusted.triageFlagDetails).toEqual(['监听 0.0.0.0:8790']);
+    expect((bundle.untrusted.triageClues as string[])[1]!.length).toBeLessThanOrEqual(301);
+    expect(JSON.stringify(bundle.trusted)).not.toContain('0.0.0.0');
+  });
+
 });
 
 describe('tools', () => {

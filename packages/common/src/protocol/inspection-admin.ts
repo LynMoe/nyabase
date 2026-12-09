@@ -14,10 +14,13 @@ import { z } from 'zod';
  *          allowed=true: only those; absent: both.
  *          q: case-insensitive substring of the container name or owner username.
  *   GET    /findings/:id                            → InspectionFindingDetailDto
- *   GET    /binaries?state&running&limit&cursor     → InspectionPage<InspectionBinaryDto>
+ *   GET    /binaries?state&running&triage&limit&cursor → InspectionPage<InspectionBinaryDto>
  *          state: InspectionBinaryStateFilter, default "all".
  *          running: InspectionBinaryRunningFilter; default "true" when state=undecided (what the overview counts),
  *          otherwise "all".
+ *          triage: InspectionBinaryTriageFilter. When given (needed | awaiting | auto) it replaces the default `running`
+ *          (a list by triage status is always about binaries in a live host's latest evaluation); `all` = no triage filter.
+ *          `state=undecided` with the default `running=true` is the same list as `triage=needed`.
  *   GET    /binaries/:sha256                        → InspectionBinaryDetailDto
  *   PUT    /binaries/:sha256/verdict                zPutInspectionVerdictRequest → InspectionBinaryDto
  *   DELETE /binaries/:sha256/verdict                (human verdict only) → InspectionBinaryDto
@@ -44,6 +47,17 @@ export const INSPECTION_BINARY_STATE_FILTERS: readonly InspectionBinaryStateFilt
  */
 export type InspectionBinaryRunningFilter = 'true' | 'false' | 'all';
 export const INSPECTION_BINARY_RUNNING_FILTERS: readonly InspectionBinaryRunningFilter[] = ['true', 'false', 'all'];
+/**
+ * Triage status of a binary (computed from clues on every evaluation, never a verdict):
+ * `needed` 待分诊 = a person has to look (a red flag on some workload, or nothing says what the networked program is and the model
+ * is not going to); `awaiting` 等待分析 = nothing says what it is yet but a model investigation is queued or about to run;
+ * `auto` 自动归类 = quiet, or its claim is an allowed category and its behaviour fits the profile.
+ */
+export type InspectionTriageStatus = 'needed' | 'awaiting' | 'auto';
+export const INSPECTION_TRIAGE_STATUSES: readonly InspectionTriageStatus[] = ['needed', 'awaiting', 'auto'];
+/** `all` = no filter. */
+export type InspectionBinaryTriageFilter = InspectionTriageStatus | 'all';
+export const INSPECTION_BINARY_TRIAGE_FILTERS: readonly InspectionBinaryTriageFilter[] = ['needed', 'awaiting', 'auto', 'all'];
 /** Statistics window bounds (days). */
 export const INSPECTION_STATS_DEFAULT_DAYS = 14;
 export const INSPECTION_STATS_MAX_DAYS = 60;
@@ -114,6 +128,20 @@ export interface InspectionOverviewDto {
      */
     undecidedOtherGroups: number;
     artifactsPending: number;
+    /**
+     * Triage of the undecided groups in the latest evaluations. `needed` / `awaiting` / `auto` count plain binaries
+     * (`needed` = `undecidedBinaries`); the `...Scripts` counts are the other groups (interpreter scripts and processes
+     * without an exe hash, counted per distinct group; `needed` = `undecidedOtherGroups`). Scripts are never waiting for the
+     * model, so `awaitingScripts` is 0.
+     */
+    triage: {
+      needed: number;
+      awaiting: number;
+      auto: number;
+      neededScripts: number;
+      awaitingScripts: number;
+      autoScripts: number;
+    };
   };
 }
 
@@ -200,6 +228,8 @@ export interface InspectionVerdictDto {
   producer: string;
   explainsProcess: boolean;
   note: string;
+  /** Model confidence 0..1 (model suggestions only; null otherwise or when unknown). */
+  confidence: number | null;
   at: string;
 }
 
@@ -212,6 +242,38 @@ export interface InspectionBinaryFactsSummaryDto {
   yara: string[];
   /** Analyzer stages cut short; non-empty = the facts may miss evidence. Absent from older inspectors. */
   incomplete?: string[];
+}
+
+/** What a group claims to be: `verdict` = image / human verdict, `model` = model suggestion, `kb` = a path / name signature (a clue only). */
+export interface InspectionTriageClaimDto {
+  category: string;
+  family: string | null;
+  source: 'verdict' | 'model' | 'kb';
+  confidence: number | null;
+}
+
+export interface InspectionTriageFlagDto {
+  /** A `TriageFlagKind` of the inspector (prohibited_evidence, packed, exe_location, masquerade, exposed_listener, ...). */
+  kind: string;
+  /** The workload (container) the flag was seen in; null for flags about the binary itself. */
+  workload: InspectionWorkloadRefDto | null;
+  /** One line in Chinese; may contain user-controlled text (comm, ports), never argv. */
+  detail: string;
+}
+
+/** The triage of a binary merged over the live hosts' latest evaluations (flagged anywhere wins). */
+export interface InspectionBinaryTriageDto {
+  /** null: the binary is not an undecided plain-binary group on any live host (decided by findings, gone, or an older evaluation without triage). */
+  status: InspectionTriageStatus | null;
+  claim: InspectionTriageClaimDto | null;
+  /** Behaviour profile applied: `family:<id>`, `category:<id>`, `default:native` / `default:interpreter` / `default:identity`. */
+  profile: string | null;
+  /** Short Chinese lines (launch, network, claim), at most 8. */
+  clues: string[];
+  /** Red flags, at most 16. */
+  flags: InspectionTriageFlagDto[];
+  /** The cases: workloads with at least one flag. */
+  flaggedWorkloads: InspectionWorkloadRefDto[];
 }
 
 export interface InspectionBinaryDto {
@@ -233,6 +295,7 @@ export interface InspectionBinaryDto {
   verdict: InspectionVerdictDto | null;
   /** The latest model suggestion, never deciding. */
   suggestion: InspectionVerdictDto | null;
+  triage: InspectionBinaryTriageDto;
 }
 
 export interface InspectionBinaryDetailDto extends InspectionBinaryDto {
@@ -287,6 +350,9 @@ export interface InspectionStatsDayDto {
   newBinariesUndecided: number;
   newBinariesDecidedByImage: number;
   newBinariesDecidedByHuman: number;
+  /** By their triage status now (undecided plain-binary groups on live hosts): classified automatically / needing a person. */
+  newBinariesAuto: number;
+  newBinariesNeeded: number;
   /** Human verdicts recorded that day (withdrawn ones included). */
   humanVerdicts: number;
   /** Investigations finished that day; `auto` = queued by the service itself. Failures that ended without a model call (binary gone, decided meanwhile) are not counted. */
@@ -315,6 +381,6 @@ export interface InspectionStatsDto {
   /** Oldest first, one entry per day including empty ones. */
   perDay: InspectionStatsDayDto[];
   modelAgreement: InspectionModelAgreementDto;
-  /** Binaries currently undecided and running (same number as the overview). */
+  /** Binaries needing a person now (same number as the overview's `undecidedBinaries`). */
   undecidedNow: number;
 }

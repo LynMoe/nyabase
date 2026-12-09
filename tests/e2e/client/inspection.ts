@@ -44,7 +44,7 @@ export class InspectionClient {
   }
 
   binaries(
-    query: { state?: 'undecided' | 'decided' | 'all'; limit?: number } = {},
+    query: { state?: 'undecided' | 'decided' | 'all'; running?: 'true' | 'false' | 'all'; triage?: 'needed' | 'awaiting' | 'auto' | 'all'; limit?: number } = {},
   ): Promise<InspectionPage<InspectionBinaryDto>> {
     return this.api.get(`${base}/binaries`, query);
   }

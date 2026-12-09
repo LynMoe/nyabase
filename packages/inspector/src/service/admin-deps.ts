@@ -32,5 +32,7 @@ export interface AdminDeps {
   publicUrl: string;
   /** Sensor report interval, for the online / stale state. */
   intervalSeconds: number;
+  /** The model that investigates by itself (model.enabled and model.autoInvestigate); null / absent: none. Decides what counts as "awaiting analysis". */
+  autoModel?: string | null;
   now?: () => Date;
 }

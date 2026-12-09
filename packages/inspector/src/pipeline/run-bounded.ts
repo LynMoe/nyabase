@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { InventoryEntry } from '../attribution/nyabase.js';
+import type { PeerDirectoryData } from './peer-directory.js';
 import type { PipelineInput, PipelineResult } from './run.js';
 
 /*
@@ -13,11 +14,15 @@ import type { PipelineInput, PipelineResult } from './run.js';
  *
  * The input must be structured-cloneable: the attribution provider is replaced by the
  * inventory it is built from (`NyabaseAttribution`), everything else (snapshot, KB, facts,
- * verdicts, evidence) is plain data and Maps. Each call starts a worker (tens of ms) and clones
+ * verdicts, evidence) is plain data and Maps; the peer directory travels as data (`peerData`). Each call starts a worker (tens of ms) and clones
  * the KB; it is meant for per-snapshot evaluation, not tight loops.
  */
 
-export type BoundedPipelineInput = Omit<PipelineInput, 'provider'> & { inventory: ReadonlyMap<string, InventoryEntry> };
+export type BoundedPipelineInput = Omit<PipelineInput, 'provider' | 'peers'> & {
+  inventory: ReadonlyMap<string, InventoryEntry>;
+  /** Plain-data form of the peer directory (functions cannot cross into the worker); the worker builds the lookup from it. */
+  peerData?: PeerDirectoryData;
+};
 
 export class PipelineTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {

@@ -36,9 +36,10 @@ const SHA = 'ab'.repeat(32);
 const binary = (verdict: InspectionBinaryDto['verdict']): InspectionBinaryDto => ({
   sha256: SHA, exePaths: ['/usr/bin/x'], processCount: 1, workloadCount: 1, firstSeenAt: '2026-12-01T00:00:00Z',
   lastSeenAt: '2026-12-01T00:00:00Z', factsState: 'analyzed', extractorVersion: null, facts: null, verdict, suggestion: null,
+  triage: { status: null, claim: null, profile: null, clues: [], flags: [], flaggedWorkloads: [] },
 });
 const human = {
-  category: 'tunnel', family: 'tailscale', by: 'human', producer: 'root', explainsProcess: true, note: 'vpn', at: '2026-12-01T00:00:00Z',
+  category: 'tunnel', family: 'tailscale', by: 'human', producer: 'root', explainsProcess: true, note: 'vpn', confidence: null, at: '2026-12-01T00:00:00Z',
 } as const;
 
 function signIn(role: Role) {

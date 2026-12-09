@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { BinaryFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
 import type { EvidenceGrade } from '../model/evidence.js';
 import { isInterpreter, isOversizedUnhashed } from './extract.js';
+import { createTriager, type TriageContext } from './triage.js';
+import type { GroupTriage } from './triage-types.js';
 
 /*
  * Undecided = per binary. A process nobody has decided (no definite / strong
@@ -54,6 +56,8 @@ export interface UndecidedGroup {
    * a remote) so the model does not pin them on this group.
    */
   decidedInWorkloads: DecidedNote[];
+  /** Does this group need a person? Computed from all its processes on every evaluation (triage.ts). */
+  triage: GroupTriage;
 }
 
 export interface DecidedNote {
@@ -74,6 +78,8 @@ export interface GroupInput {
   isAllowed: (category: string) => boolean;
   /** Decided prohibited findings per workload (see UndecidedGroup.decidedInWorkloads). */
   decidedOf?: (workload: string) => readonly DecidedNote[];
+  /** What triage reads besides the processes (evidence, verdicts, peers, …); absent = nothing known beyond the processes. */
+  triage?: TriageContext;
 }
 
 const LOOPBACK = /^(127\.|::1$)/;
@@ -82,8 +88,8 @@ const MAX_DECIDED_NOTES = 10;
 const MAX_EXE_PATHS = 6;
 const MAX_WEAK_EVIDENCE = 12;
 const MAX_NETNS = 6;
-/** Above every other behaviour score (a worst-case process scores about 9): unanalysable executables head the list. */
-export const OVERSIZED_UNHASHED_SCORE = 12;
+/** Above every other behaviour score (a worst-case process scores about 9, red flags add up to 7): unanalysable executables head the list. */
+export const OVERSIZED_UNHASHED_SCORE = 20;
 /** Facts with cut-short stages may be missing evidence: worth a look, but not evidence of anything. */
 export const INCOMPLETE_FACTS_SCORE = 3;
 
@@ -139,8 +145,8 @@ function binaryScore(binary: BinaryFacts | null): { score: number; reasons: stri
  * model sees what the binary does in different workloads, and one user cannot fill every slot with
  * crafted argv of a binary he shares with others.
  */
-function pickRepresentatives(members: Array<{ p: ProcessFacts; score: number }>): ProcessFacts[] {
-  const sorted = [...members].sort((a, b) => b.score - a.score || b.p.cpuSeconds - a.p.cpuSeconds || a.p.workload.localeCompare(b.p.workload) || a.p.pid - b.p.pid);
+function pickRepresentatives(members: Array<{ p: ProcessFacts; score: number }>, flagged: ReadonlySet<ProcessFacts>): ProcessFacts[] {
+  const sorted = [...members].sort((a, b) => Number(flagged.has(b.p)) - Number(flagged.has(a.p)) || b.score - a.score || b.p.cpuSeconds - a.p.cpuSeconds || a.p.workload.localeCompare(b.p.workload) || a.p.pid - b.p.pid);
   const out: ProcessFacts[] = [];
   const workloads = new Set<string>();
   for (const { p } of sorted) {
@@ -152,7 +158,12 @@ function pickRepresentatives(members: Array<{ p: ProcessFacts; score: number }>)
   return out;
 }
 
+/** Points a flagged group adds: any flag, and each further flagged workload (capped). */
+const FLAG_SCORE = 4;
+const MAX_EXTRA_WORKLOAD_SCORE = 3;
+
 export function buildGroups(input: GroupInput): UndecidedGroup[] {
+  const triager = createTriager(input.triage);
   const members = new Map<string, ProcessFacts[]>();
   for (const p of input.processes) {
     const { key } = groupKeyOf(p, p.exeSha256 === null ? null : (input.binaries.get(p.exeSha256) ?? null));
@@ -171,7 +182,10 @@ export function buildGroups(input: GroupInput): UndecidedGroup[] {
     const bin = binaryScore(binary);
     const reasons = [...best.reasons, ...bin.reasons];
     if (weakCategories.size > 0) reasons.unshift(`weak evidence: ${[...weakCategories].sort().join(', ')}`);
-    const representatives = pickRepresentatives(scored);
+    const { triage, flaggedMembers } = triager.analyze({ members: list, binary, sha256: first.exeSha256, interpreter, noHash });
+    const flagScore = triage.flags.length === 0 ? 0 : FLAG_SCORE + Math.min(MAX_EXTRA_WORKLOAD_SCORE, Math.max(0, triage.flaggedWorkloads.length - 1));
+    if (flagScore > 0) reasons.push(`triage flags: ${[...new Set(triage.flags.map((f) => f.kind))].join(', ')}`);
+    const representatives = pickRepresentatives(scored, flaggedMembers);
     const workloads = new Set(representatives.map((p) => p.workload));
     groups.push({
       key,
@@ -186,9 +200,10 @@ export function buildGroups(input: GroupInput): UndecidedGroup[] {
       netns: input.netns.filter((n) => workloads.has(n.workload)).slice(0, MAX_NETNS),
       binary,
       weakEvidence: [...weak.values()].slice(0, MAX_WEAK_EVIDENCE),
-      score: best.score + bin.score + 3 * weakCategories.size,
+      score: best.score + bin.score + 3 * weakCategories.size + flagScore,
       reasons,
       decidedInWorkloads: [...workloads].flatMap((w) => input.decidedOf?.(w) ?? []).slice(0, MAX_DECIDED_NOTES),
+      triage,
     });
   }
   return groups.sort((a, b) => b.score - a.score || b.processCount - a.processCount || a.key.localeCompare(b.key));

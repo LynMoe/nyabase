@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { defaultKbDir } from '../kb/default-dir.js';
+import { DEFAULT_TRIAGE_MODEL_CONFIDENCE } from '../pipeline/triage-types.js';
+import { DEFAULT_INTERNAL_NETWORKS, parseCidr } from '../pipeline/peer-directory.js';
 
 /*
  * Service configuration: a YAML file (`inspector serve --config FILE`) with environment
@@ -11,6 +13,8 @@ import { defaultKbDir } from '../kb/default-dir.js';
  */
 
 const GIB = 1024 ** 3;
+
+const zCidr = z.string().refine((text) => parseCidr(text) !== null, { message: 'not an IPv4 address or CIDR' });
 
 export const zInspectorConfig = z.object({
   /** The sensor API: plain HTTP, TLS is terminated by a reverse proxy in front of it. */
@@ -55,6 +59,15 @@ export const zInspectorConfig = z.object({
     /** Queue investigations by itself for undecided binaries (needs `enabled`); admin requests always go first. */
     autoInvestigate: z.boolean().default(false),
   }).default({ enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20, autoInvestigate: false }),
+  /** Automatic triage of undecided groups (see README, "Triage"). */
+  triage: z.object({
+    /** A model suggestion counts as a claim only at or above this confidence. */
+    modelConfidence: z.number().min(0).max(1).default(DEFAULT_TRIAGE_MODEL_CONFIDENCE),
+    /** IPv4 CIDRs of platform infrastructure (SSH / HTTP proxies): their connections to a workload are the platform's own. */
+    platformPeers: z.array(zCidr).default([]),
+    /** IPv4 CIDRs of networks inside a workload (nested Docker bridges, private ranges): traffic with them is not "external". */
+    internalNetworks: z.array(zCidr).default([...DEFAULT_INTERNAL_NETWORKS]),
+  }).default({ modelConfidence: DEFAULT_TRIAGE_MODEL_CONFIDENCE, platformPeers: [], internalNetworks: [...DEFAULT_INTERNAL_NETWORKS] }),
 }).strict();
 export type InspectorConfig = z.infer<typeof zInspectorConfig>;
 

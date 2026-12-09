@@ -642,6 +642,17 @@
   domains: []
   goModules: []
   notes: OpenAI Codex CLI、Claude Code、GitHub Copilot 运行时、字节豆包/MarsCode/Trae 等 IDE 内的 AI 代理及其辅助进程。它们会连接各自厂商的 API，常驻后台。
+- id: cli-proxy-api
+  category: devtools
+  name: CLIProxyAPI
+  aliases:
+    - cli-proxy-api
+    - cliproxyapi
+  homepage: https://github.com/router-for-me/CLIProxyAPI
+  domains: []
+  goModules:
+    - github.com/router-for-me/CLIProxyAPI
+  notes: 把用户自己的编码代理（Claude Code、codex 等）路由到模型 API 的本地网关，常由 eta 一起装。自己用允许（监听本机或只给自己的容器用）；对其他用户的容器或外部地址提供服务（对外监听、有来自他人容器或外部地址的连接）就是 proxy_service。行为画像见 behaviour.yaml。
 - id: base-system
   category: devtools
   name: 容器基础系统服务

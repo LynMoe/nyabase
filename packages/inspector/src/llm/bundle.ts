@@ -82,6 +82,15 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     netnsEstablished: group.netns.reduce((sum, n) => sum + n.establishedCount, 0),
     // detail text embeds user-controlled argv / names: it is in `untrusted.evidenceDetails` (same order)
     evidence: group.weakEvidence.map((e) => ({ category: e.category, grade: e.grade, source: e.source, producer: e.producer })),
+    // What the inspector's own triage concluded (kinds, ids and numbers only; the lines of text are in untrusted.triage*)
+    triage: {
+      status: group.triage.status,
+      profile: group.triage.profile,
+      claim: group.triage.claim,
+      quiet: group.triage.quiet,
+      flags: group.triage.flags.map((f) => ({ kind: f.kind, workload: f.workload, pid: f.pid })),
+      flaggedWorkloads: group.triage.flaggedWorkloads,
+    },
     alreadyDecidedInWorkload: group.decidedInWorkloads.map((d) => ({ subjectKind: d.subjectKind, category: d.category, family: d.family, grade: d.grade })),
   };
   if (binary) trusted.binary = binarySummary(binary);
@@ -92,6 +101,9 @@ export function buildGroupBundle(group: UndecidedGroup): EvidenceBundle {
     evidenceDetails: group.weakEvidence.map((e) => clip(e.detail, 200)),
     libraries: clipAll([...new Set(reps.flatMap((p) => p.libraries))], 40),
     extraInterfaces: clipAll(extraInterfaces, 10),
+    // Chinese lines written by the inspector but quoting user-controlled text (comm, ports, unit names): data, like everything here
+    triageClues: clipAll(group.triage.clues, 8),
+    triageFlagDetails: group.triage.flags.slice(0, 16).map((f) => clip(f.detail, 160)),
     alreadyDecidedSubjects: clipAll(group.decidedInWorkloads.map((d) => d.subjectLabel), 10),
   };
   if (binary) {
@@ -126,7 +138,7 @@ export function groupCase(group: UndecidedGroup): { bundle: EvidenceBundle; cont
 }
 
 /** Lists in shrink order: the least informative first. */
-const SHRINK_ORDER = ['evidenceDetails', 'notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'extraInterfaces', 'exePaths'];
+const SHRINK_ORDER = ['evidenceDetails', 'triageClues', 'notableStrings', 'goDeps', 'libraries', 'needed', 'rustCrates', 'extraInterfaces', 'exePaths'];
 const REPRESENTATIVE_LISTS = ['ancestry', 'remotes', 'listening', 'argv'];
 
 function halve(list: unknown[]): unknown[] {

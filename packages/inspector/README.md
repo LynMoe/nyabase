@@ -10,7 +10,7 @@ proxies, miners, …) from read-only observations. Design: the doc
 | --- | --- | --- |
 | Sensor (Rust, read-only, per host) | `tools/sensor` | emits `InspectionSnapshot` (`@nyabase/common`, `protocol/inspection-observation.ts`); `fetch` re-reads executables through `/proc/<pid>/exe` |
 | Static extractor (Python, sandboxed) | `tools/analyzer` image `nyabase-analyzer` | `src/analyzers/contract.ts` batch JSON in/out → `BinaryFacts` |
-| Knowledge base seed | `kb/` | `src/kb/format.ts` |
+| Knowledge base seed | `kb/` (categories, families, signatures, endpoints, YARA, `behaviour.yaml`) | `src/kb/format.ts` |
 | Pipeline (facts → evidence → findings) | `src/pipeline/` | `src/model/*.ts` |
 | Model investigation | `src/llm/` | `src/llm/contract.ts` |
 
@@ -49,7 +49,8 @@ Rules of thumb (they come from the design and the repo's AGENTS.md):
 ## Binary verdict store (the content-addressed KB)
 
 Each binary is adjudicated once, by sha256, and never re-checked. JSONL, one verdict per line
-(`src/kb/verdicts.ts`): `{ sha256, category (KB id or "benign"), family, by, producer, explainsProcess, note, at }`.
+(`src/kb/verdicts.ts`): `{ sha256, category (KB id or "benign"), family, by, producer, explainsProcess, note, confidence?, at }`.
+`confidence` (0..1, optional) is the model's confidence in a suggestion; absent / null means none recorded and the suggestion is not a claim for triage.
 `by` is `human` (producer = person), `image` (the binary is in a platform image's rootfs manifest;
 producer = image id) or `model` (a suggestion; producer = model name). A later line overrides an
 earlier one for the same sha256, except that human beats image beats model whatever the order.
@@ -79,6 +80,54 @@ Group keys are safe strings (`<sha256>`, `<sha256>@<script path hash>` or `@inli
 `report.json` carries each group with up to three representative processes, the binary facts, the
 weak evidence and a ranking score; `report.md` lists groups. `investigate` runs the model on a group:
 the bundle is the binary's facts plus the representatives, untrusted strings capped.
+
+## Triage: which undecided groups need a person (`src/pipeline/triage.ts`)
+
+Findings, fusion, verdict evidence and voiding are untouched. Triage only decides whether an undecided group needs a person,
+from clues: what the program claims to be, how it was started, what its network does. Nothing is downloaded or compared with
+release packages. A name or path never becomes identity and never voids evidence. Triage is recomputed on every evaluation
+and never stored as a verdict: when behaviour changes, the group comes back on the next snapshot. `UndecidedGroup.triage`
+(`GroupTriage`, contract in `pipeline/triage-types.ts`) is computed from ALL processes of the group, the binary facts, the
+raw evidence, the verdicts and a `PeerDirectory` (`PipelineInput.peers`; absent = no address is a known container, platform
+or internal network, so any non-loopback inbound connection is external). `Report.counts.triage` counts the three statuses.
+
+- `flagged`: any red flag (below) on any process of the group or on the binary: a case for a person, one per flagged workload
+  (`flaggedWorkloads`; a binary-level flag, i.e. packed or a prohibited model suggestion, makes every workload running the group a case).
+- `auto`: no flag and either quiet (no socket beyond loopback in any process), or an interpreter script group (judged by behaviour alone),
+  or the binary has a claim of an allowed category: an image / human verdict (benign included), or a model suggestion that is allowed
+  (grey included) or `benign` with `confidence >= triageModelConfidence` (default 0.75). Hash-less groups are auto only when quiet.
+- `unclaimed`: a networked native binary with nothing saying what it is (hash-less ones too). The service shows them as waiting for
+  analysis while the model works on them, and as needing a person when it is off, failed, said `unknown` or was not confident.
+  A knowledge-base name / path signature is a clue and selects the profile but is never enough alone.
+
+Red flags (`TriageFlagKind`), per process against the behaviour profile unless noted:
+`prohibited_evidence` (evidence of a prohibited category, any grade, any source but the model, on the process, its binary or an endpoint
+it talks to), `model_prohibited` (binary), `packed` (UPX or code-section entropy > 7.2, binary), `exe_location` (/tmp, /var/tmp, /dev/shm, memfd),
+`deleted_with_network` (a deleted executable alone is common after upgrades), `masquerade` (comm / argv[0] is a kernel thread or a well-known
+daemon name but the executable is not that program; thread names like `MainThread`, `tmux: server`, `(sd-pam)` are not),
+`exposed_listener` (profile `listen: loopback`; UDP only outside the ephemeral range 32768+, where unconnected client sockets live),
+`inbound_other_user` / `inbound_external` (an established connection to one of the netns's listening ports, from a container of
+another user not sharing in either direction, or from an address that is not loopback / a container / platform / internal;
+profile `inbound: none` makes any non-loopback inbound a flag, `any` allows all), `outbound_port` (an external peer on a port outside
+`outboundPorts`; UDP 53 is always fine; 198.18.0.0/15 is the site's fake-IP DNS range, real internet hosts), `fan_out` (more than `maxPeers` distinct
+external peers). Unknown owners (no inventory) never make a container "another user's". Flags are merged to one per (kind, workload), at most 16.
+
+Inbound needs per-socket local ports: `ProcessFacts.remotes[].localPort` and `inbound` (the local port is a listening port of the same base
+protocol in the same netns, held by any process: sshd session children do not hold the listening socket). `ProcessFacts.launch`
+(systemd unit, nested Docker, login session) comes from the cgroup and only feeds clues; argv never appears in clues or flags.
+Representatives prefer flagged processes (still one per workload); flags add to the group score.
+
+### `kb/behaviour.yaml`
+
+Profiles `{ listen: loopback | any, inbound: none | own | any, outboundPorts: [ports] | any, maxPeers }`: `defaults` (`native`, `interpreter`,
+`identity` for image / human verdict binaries), `categories`, `families`. The profile is chosen by the claim: family, then category, then
+the default (identity for verdict claims, interpreter for script groups, native otherwise; the verdict of an interpreter binary says nothing
+about its script, so it does not pick the profile of a script group). **Names never open ports**: a claim made only by a name or path
+signature keeps the default `outboundPorts` and `inbound` of its group kind and only borrows `listen` and `maxPeers`. Entries naming an unknown
+category / family, ports outside 1-65535 or `maxPeers < 1` fail `kb-check`. A knowledge base without the file uses the built-in defaults
+(`src/kb/behaviour.ts`). CLIProxyAPI (`cli-proxy-api`, devtools) is allowed for one's own use (`listen: any, inbound: own`); serving other users
+is `proxy_service`. Calibration (2026-12-09, 7 hosts): codex, doubao, trae ckg_server, claude and VS Code's node only connect out to 443
+with at most 8 peers and listen on loopback; python scripts listen on 0.0.0.0 and take connections from other containers of the same owner.
 
 ## Commands
 
@@ -137,6 +186,7 @@ analyzer: { image: "nyabase-analyzer:latest", docker: docker, batchTimeoutSecond
 sensor: { intervalSeconds: 60, pendingIntervalSeconds: 10 }
 artifacts: { maxBytes: 21474836480 }          # LRU by last seen; executables waiting for analysis are never evicted
 model: { enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20, autoInvestigate: false }
+triage: { modelConfidence: 0.75, platformPeers: [], internalNetworks: [172.16.0.0/12, 192.168.0.0/16] }   # IPv4 CIDRs; platformPeers = the SSH / HTTP proxy hosts
 ```
 
 How it fits together:
@@ -161,12 +211,16 @@ How it fits together:
   `admin_log`); `DELETE` withdraws human verdicts (history is kept, `revoked_at`). The model only writes `model`
   suggestions (weak evidence); its queue runs when `model.enabled`, at most `maxInvestigationsPerHour`.
 - **Automatic investigation** (`model.autoInvestigate`, needs `model.enabled`, default off; `auto-investigation.ts`): after each host
-  evaluation every investigable undecided group (a plain binary: not a script, not hash-less) is queued as `requested_by = 'auto'`
-  when its facts have settled (`analyzed` or `unavailable`, so the model sees them), no human / image verdict decides it, the
+  evaluation every investigable undecided group (a plain binary: not a script, not hash-less) whose triage is `unclaimed` is queued as `requested_by = 'auto'`, reason `undecided`
+  (quiet and already-claimed groups never go to the model), when its facts have settled (`analyzed` or `unavailable`, so the model sees them), no human / image verdict decides it, the
   configured model has neither a suggestion nor a finished investigation for it, it is not already queued, and fewer than 2 automatic
   real automatic investigations failed in the last 7 days. Transient failures (the model never answered: gateway down, timeout, 429; trace `transient: true`) do not count and pause the queue for 5 minutes; "no longer running undecided" / "no longer wanted" endings are `quiet` (tolerated up to 5 a week). A queued automatic row is re-checked when claimed and dropped quietly if stale. Quiet rows and transient rows that spent no tokens do not count against `maxInvestigationsPerHour`.
   One batched query per evaluation. The worker claims admin requests before automatic ones; `maxInvestigationsPerHour` bounds both.
   The bundle is the same one an admin request builds: nothing new goes to the model.
+  A `flagged` plain binary group is investigated too, once per flag episode (reason `flagged`): `binaries.flagged_since` is set when a live evaluation first flags it and cleared when no live
+  evaluation does; it is queued when no `flagged` investigation finished since (transient and quiet endings do not count), unless a human verdict exists, under the same failure limits and the hourly cap, admin requests first.
+  The bundle then carries the triage (flag kinds and workloads as trusted facts; the Chinese clue and flag lines, which quote user text, as untrusted data) and the prompt asks whether this use is normal for what the program is.
+  A model suggestion stores its confidence (`verdicts.confidence`); only a suggestion at or above `triage.modelConfidence` counts as a triage claim.
 - **Re-analysis** (`analysis-worker.ts`): the analyzer's version is `<base>+<12 hex>`, a hash of its `.py` sources and of the YARA rules it was
   given, so it changes by itself when the analyzer or the rules do. The service asks for it in the background at startup (an empty batch, same sandbox flags, 60 s timeout, retried every 10 minutes while unknown)
   and reads it from every batch response. Binaries whose stored `extractor_version` differs (and `unavailable` ones the analyzer gave up on),
@@ -175,14 +229,17 @@ How it fits together:
   failure counters (collected under another version) and the `analysis_failed` flag are reset. New facts that are `incomplete` where the old ones were not are discarded (old facts kept, attempt recorded). Eviction takes binaries not due for re-analysis first. `POST /binaries/:sha256/reanalyze` (admin) queues it by hand: executable on disk
   = analyze (`mode: analysis`); a decided binary that was never fetched is fetched and analyzed too (the request overrides "decided binaries are not fetched"); gone but running on a live host = the sensor is asked for it again, the facts stay (`mode: fetch`,
   waits behind the sensor's outstanding request; one open re-fetch per sha across hosts, retried only after the usual retry cutoff); otherwise 409 `REANALYZE_UNAVAILABLE`. Written to `admin_log` as `binary.reanalyze`.
-- **Counts**: `GET /binaries?state=undecided` defaults to `running=true`: binaries that need triage now, i.e. a plain undecided group
-  (key = sha256) in a live host's latest evaluation without a deciding verdict (interpreters and binaries decided by findings are not
-  in it); `running=false|all` shows the rest. For other states `running` means "in some live host's snapshot". `binaries.undecided_seen_at`
-  (written at most hourly by the evaluation) records that a binary ever needed triage (the stats' `newBinariesUndecided`).
-  The overview's `undecidedBinaries` (and stats `undecidedNow`) is exactly that list's size; `undecidedOtherGroups` counts interpreter / hash-less undecided groups.
-  A decided binary that was never fetched is `factsState: "not_needed"` in the DTO (the database keeps `pending`).
+- **Triage** (what needs a person; the rules and the behaviour profiles are in the pipeline section): every evaluation stores each undecided group's triage in the host's evaluation document
+  (`evaluation.triage`); it is recomputed on every snapshot and is never a verdict. Merged over the live hosts (`store/triage.ts`, the one definition used by the list, the counts and the statistics), for a plain binary (key = sha256):
+  `needed` 待分诊 = flagged on some host, or unclaimed on some host and nobody is going to claim it (no deciding verdict, the model is not coming); `awaiting` 等待分析 = unclaimed, no deciding verdict, and an investigation is
+  queued / running or the model investigates by itself (`model.autoInvestigate`) and has neither suggested nor finished an investigation for it (fewer than the automatic failure limits used); `auto` 自动归类 = every live evaluation says auto.
+  A flagged binary stays needed even with an image verdict (flags are behaviour, the verdict is identity). `GET /binaries?triage=needed|awaiting|auto|all` lists by status (`state=undecided` with the default `running=true` is the `needed` list;
+  `running=false` is the undecided rest); each binary DTO has `triage` (status, claim, profile, clues, flags with container name and owner, flagged workloads). Interpreter-script and hash-less groups are counted the same way per distinct group
+  (`overview.counts.triage.neededScripts` / `autoScripts`; unclaimed counts as needed, nothing looks at them). Overview: `undecidedBinaries` = `triage.needed`, `undecidedOtherGroups` = `triage.neededScripts`. An evaluation written before triage existed
+  counts its non-plain groups as needed until the host's next snapshot. `binaries.undecided_seen_at` (written at most hourly) records that a binary ever needed triage (flagged or unclaimed; the stats' `newBinariesUndecided`).
+  A decided binary that was never fetched is `factsState: "not_needed"` in the DTO (the database keeps `pending`). The peer directory (containers by routed address, owners and share targets, `triage.platformPeers`, `triage.internalNetworks`) is built from the latest Backend inventory.
 - **Shadow-period statistics**: `GET /stats?days=N` (default 14, max 60, days in Asia/Shanghai): per day the new binaries (and how many are still
-  undecided / decided by image / human), human verdicts, investigations done / failed (auto vs manual) and new findings by grade, plus the
+  undecided / decided by image / human, and how many are classified automatically / need a person now), human verdicts, investigations done / failed (auto vs manual) and new findings by grade, plus the
   model-vs-human agreement over binaries that have both (exact category, and allowed vs prohibited by the KB's `allowed`).
 - After `image-verdicts import`, hosts pick the verdicts up with their next snapshot.
 

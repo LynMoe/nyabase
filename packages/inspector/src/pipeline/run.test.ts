@@ -35,7 +35,7 @@ describe('extract', () => {
     const python = ex.processes.find((p) => p.comm === 'python3');
     expect(python?.ancestry).toEqual(['sshd', 'systemd']);
     expect(python?.scriptPath).toBe('train.py');
-    expect(python?.remotes).toEqual([{ protocol: 'tcp', address: '198.18.0.7', port: 443, state: 'ESTABLISHED' }]);
+    expect(python?.remotes).toEqual([{ protocol: 'tcp', address: '198.18.0.7', port: 443, state: 'ESTABLISHED', localPort: 44000, inbound: false }]);
     const tailscaled = ex.processes.find((p) => p.comm === 'tailscaled');
     expect(tailscaled?.listening).toEqual([{ protocol: 'udp', address: '0.0.0.0', port: 41641 }]);
     expect(tailscaled?.cpuSeconds).toBeCloseTo(1.5);

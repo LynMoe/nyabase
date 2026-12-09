@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import type { InspectionNetns, InspectionProcess, InspectionSnapshot, InspectionSocket } from '@nyabase/common';
-import type { BinaryFacts, EndpointFacts, NetnsFacts, ProcessFacts } from '../model/facts.js';
+import type { BinaryFacts, EndpointFacts, NetnsFacts, ProcessFacts, ProcessLaunch } from '../model/facts.js';
 import type { AttributionProvider, Workload } from '../model/subjects.js';
 
 /** Everything the rule pipeline derives from one snapshot (extractor `process` / `netns` / `endpoint`). */
@@ -124,7 +124,7 @@ export function scriptPathOf(exePath: string | null, argv: string[], binary?: Bi
   return null;
 }
 
-function normalizeAddress(address: string): string {
+export function normalizeAddress(address: string): string {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
   return (mapped ? mapped[1] : address) as string;
 }
@@ -155,6 +155,23 @@ function hasRemote(socket: InspectionSocket): boolean {
   return socket.remotePort > 0 && !isListening(socket) && socket.state !== 'LISTEN';
 }
 
+const listenKeyOf = (protocol: string, port: number): string => `${baseProtocol(protocol)}:${port}`;
+
+/** `<base protocol>:<port>` of every listening socket in a netns: a connection to one of these ports is inbound. */
+function listenKeysOf(sockets: readonly InspectionSocket[]): Set<string> {
+  return new Set(sockets.filter(isListening).map((s) => listenKeyOf(s.protocol, s.localPort)));
+}
+
+/** Launch clues from the cgroup path (unit, nested Docker, login session); the path itself is not kept. */
+export function launchOf(cgroup: string): ProcessLaunch {
+  const unit = /\/system\.slice\/([^/]+\.service)(?:\/|$)/.exec(cgroup);
+  return {
+    service: unit ? (unit[1] as string) : null,
+    nestedDocker: /\/docker-[0-9a-f]{12,}\.scope(?:\/|$)/.test(cgroup) || /\/docker\/[0-9a-f]{12,}(?:\/|$)/.test(cgroup),
+    session: /\/session-\d+\.scope(?:\/|$)/.test(cgroup),
+  };
+}
+
 function netnsFactsOf(workload: string, netns: InspectionNetns): NetnsFacts {
   const listenKeys = new Set<string>();
   let listeningCount = 0;
@@ -162,13 +179,13 @@ function netnsFactsOf(workload: string, netns: InspectionNetns): NetnsFacts {
   for (const s of netns.sockets) {
     if (isListening(s)) {
       listeningCount += 1;
-      listenKeys.add(`${baseProtocol(s.protocol)}:${s.localPort}`);
+      listenKeys.add(listenKeyOf(s.protocol, s.localPort));
     }
     if (s.state === 'ESTABLISHED') establishedCount += 1;
   }
   const peers = new Set<string>();
   for (const s of netns.sockets) {
-    if (s.state === 'ESTABLISHED' && listenKeys.has(`${baseProtocol(s.protocol)}:${s.localPort}`)) peers.add(normalizeAddress(s.remoteAddress));
+    if (s.state === 'ESTABLISHED' && listenKeys.has(listenKeyOf(s.protocol, s.localPort))) peers.add(normalizeAddress(s.remoteAddress));
   }
   return {
     workload,
@@ -202,6 +219,7 @@ function processFactsOf(
   p: InspectionProcess,
   byPid: Map<number, InspectionProcess>,
   sockets: InspectionSocket[],
+  listenKeys: ReadonlySet<string>,
   clockTicks: number,
   binary: BinaryFacts | null,
 ): ProcessFacts {
@@ -229,7 +247,10 @@ function processFactsOf(
       address: normalizeAddress(s.remoteAddress),
       port: s.remotePort,
       state: s.state,
+      localPort: s.localPort,
+      inbound: listenKeys.has(listenKeyOf(s.protocol, s.localPort)),
     })),
+    launch: launchOf(p.cgroup),
   };
 }
 
@@ -261,6 +282,15 @@ export function extract(
   const processes: ProcessFacts[] = [];
   const netns: NetnsFacts[] = [];
   const endpoints = new Map<string, EndpointFacts>();
+  const listenKeysByNetns = new Map<string, Set<string>>();
+  const listenKeysFor = (inode: string): Set<string> => {
+    let keys = listenKeysByNetns.get(inode);
+    if (!keys) {
+      keys = listenKeysOf(netnsByInode.get(inode)?.sockets ?? []);
+      listenKeysByNetns.set(inode, keys);
+    }
+    return keys;
+  };
   for (const [id, list] of members) {
     const byPid = new Map(list.map((p) => [p.pid, p]));
     const inodes = [...new Set(list.map((p) => p.netns))];
@@ -275,7 +305,7 @@ export function extract(
       }
     }
     for (const p of list) {
-      processes.push(processFactsOf(id, p, byPid, netnsByInode.get(p.netns)?.sockets ?? [], snapshot.host.clockTicks, binaryFacts.get(p.exe?.sha256 ?? '') ?? null));
+      processes.push(processFactsOf(id, p, byPid, netnsByInode.get(p.netns)?.sockets ?? [], listenKeysFor(p.netns), snapshot.host.clockTicks, binaryFacts.get(p.exe?.sha256 ?? '') ?? null));
     }
   }
 

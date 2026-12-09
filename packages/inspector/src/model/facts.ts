@@ -77,7 +77,27 @@ export interface ProcessFacts {
   rssBytes: number;
   listening: Array<{ protocol: string; address: string; port: number }>;
   /** Established/connected remote endpoints. */
-  remotes: Array<{ protocol: string; address: string; port: number; state: string }>;
+  remotes: Array<{
+    protocol: string;
+    address: string;
+    port: number;
+    state: string;
+    /** Local port of the socket; absent in facts from before triage. */
+    localPort?: number;
+    /** The local port is a listening port of the same base protocol in the same netns (any process): the peer connected to us. Absent = unknown, treated as outbound. */
+    inbound?: boolean;
+  }>;
+  /** How the process was started, from its cgroup; absent when unknown. Clues for triage only. */
+  launch?: ProcessLaunch;
+}
+
+export interface ProcessLaunch {
+  /** systemd unit name (`foo.service`) the process runs under inside the workload, or null. */
+  service: string | null;
+  /** Under a nested Docker container (docker-<id>.scope or a /docker/ cgroup). */
+  nestedDocker: boolean;
+  /** Under a login session scope (`session-N.scope`). */
+  session: boolean;
 }
 
 /** Facts about one network namespace of a workload (extractor `netns`). */
