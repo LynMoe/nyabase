@@ -105,6 +105,10 @@ export function gatewayRequest(method: InspectionGatewayRequest['method'], path:
 /** Answers every item with the frp-like facts of the fixture, or an error for hashes in `failing`. */
 export class FakeAnalyzer implements AnalyzerRunner {
   readonly batches: AnalyzerItem[][] = [];
+  /** Empty batches: the startup version probe. */
+  probes = 0;
+  /** The analyzer version it reports. */
+  version = 'fake-1';
   failing = new Set<string>();
   throwing: Error | null = null;
   /** The whole run fails (like an OOM kill) whenever a batch contains one of these. */
@@ -122,13 +126,17 @@ export class FakeAnalyzer implements AnalyzerRunner {
   }
 
   async run(items: readonly AnalyzerItem[]): Promise<AnalyzerBatchResponse> {
+    if (items.length === 0) {
+      this.probes += 1;
+      return { extractor: 'elf-static', version: this.version, results: [] };
+    }
     this.batches.push([...items]);
     if (this.throwing) throw this.throwing;
     if (this.hang) await new Promise<void>((_, reject) => (this.onAbort = () => reject(new Error('analyzer batch aborted (shutting down)'))));
     if (items.some((i) => this.poison.has(i.sha256))) throw new Error('analyzer exited with 137');
     const template = JSON.parse(readFileSync(join(fixtures, 'facts', '7'.repeat(64) + '.json'), 'utf8')) as BinaryFacts;
     return {
-      extractor: 'elf-static', version: 'fake-1',
+      extractor: 'elf-static', version: this.version,
       results: items.map((i) => (this.failing.has(i.sha256)
         ? { ok: false as const, sha256: i.sha256, error: 'not an executable' }
         : { ok: true as const, sha256: i.sha256, facts: zBinaryFacts.parse({ ...template, sha256: i.sha256, ...(this.nulFacts.has(i.sha256) ? { rustCrates: ['crate\u0000name'] } : {}) }) as unknown as Record<string, unknown> })),
@@ -145,13 +153,13 @@ export interface TestApp {
   stop: () => Promise<void>;
 }
 
-export async function startTestApp(databaseUrl: string, overrides: AppOverrides & { secrets?: boolean; backendUrl?: string; model?: boolean; artifactsMaxBytes?: number } = {}): Promise<TestApp> {
+export async function startTestApp(databaseUrl: string, overrides: AppOverrides & { secrets?: boolean; backendUrl?: string; model?: boolean; autoInvestigate?: boolean; artifactsMaxBytes?: number } = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(join(tmpdir(), 'inspector-data-'));
   const config = parseConfig(JSON.stringify({
     listen: { address: '127.0.0.1', port: 0 }, databaseUrl, dataDir, kbDir: defaultKbDir(), publicUrl: 'https://inspector.test',
     backend: { url: overrides.backendUrl ?? 'ws://127.0.0.1:1/ws/inspector' },
     ...(overrides.artifactsMaxBytes ? { artifacts: { maxBytes: overrides.artifactsMaxBytes } } : {}),
-    ...(overrides.model ? { model: { enabled: true, name: 'test-model' } } : {}),
+    ...(overrides.model ? { model: { enabled: true, name: 'test-model', autoInvestigate: overrides.autoInvestigate === true } } : {}),
   }), {});
   const analyzer = new FakeAnalyzer();
   const clock = { now: new Date('2026-12-08T01:00:00Z') };

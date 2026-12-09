@@ -6,6 +6,7 @@ import type { ArtifactRequestStore } from '../store/requests.js';
 import type { SensorStore } from '../store/sensors.js';
 import type { VerdictStore } from '../store/verdicts.js';
 import type { LoadedKb } from '../kb/load.js';
+import type { ArtifactStore } from './artifact-store.js';
 import type { Log } from './log.js';
 import type { HostProcessor } from './processing.js';
 
@@ -20,10 +21,13 @@ export interface AdminDeps {
   inventory: InventoryStore;
   investigations: InvestigationStore;
   adminLog: AdminLog;
+  artifacts: ArtifactStore;
   processor: HostProcessor;
   log: Log;
   /** A binary was queued for model investigation. */
   onInvestigationQueued?: () => void;
+  /** A binary was queued for re-analysis (the analyzer worker wakes). */
+  onReanalysisQueued?: () => void;
   /** Where sensors reach this service (the install command). */
   publicUrl: string;
   /** Sensor report interval, for the online / stale state. */

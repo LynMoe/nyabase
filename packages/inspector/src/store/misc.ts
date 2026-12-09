@@ -1,6 +1,7 @@
 import { zInspectionInventory, type InspectionGatewayCaller, type InspectionInventory } from '@nyabase/common';
 import type { Db } from './db.js';
 import { json } from './db.js';
+import { sql } from 'kysely';
 
 /** The latest Backend inventory (single row); the inspector never reads the nyabase database. */
 export class InventoryStore {
@@ -36,6 +37,13 @@ export class AdminLog {
   }
 }
 
+/** `requested_by` of investigations the service queued by itself. */
+export const AUTO_REQUESTER = 'auto';
+/** An automatic investigation that fails (no usable answer, gateway error) is not repeated after this many tries. */
+export const AUTO_MAX_FAILURES = 2;
+/** Ending quietly (the binary stopped running before its turn) is not the model's failure, but still bounded. */
+export const AUTO_MAX_QUIET_FAILURES = 5;
+
 export interface InvestigationRow {
   id: number;
   sha256: string;
@@ -52,10 +60,30 @@ export class InvestigationStore {
     return row !== undefined;
   }
 
-  /** Takes the oldest queued investigation. */
+  /**
+   * Of these shas, the ones the model should look at by itself: facts settled (analyzed or unavailable), no deciding
+   * verdict, no suggestion and no finished investigation by `model`, not already queued or running, and fewer than
+   * `AUTO_MAX_FAILURES` failed automatic investigations (`AUTO_MAX_QUIET_FAILURES` for the "not running" ones).
+   * One query for the whole list: every host evaluation asks it.
+   */
+  async autoCandidates(shas: readonly string[], model: string): Promise<string[]> {
+    if (shas.length === 0) return [];
+    const rows = await sql<{ sha256: string }>`
+      SELECT b.sha256 FROM binaries b
+      WHERE b.sha256 = ANY(${[...shas]}::text[]) AND b.facts_state IN ('analyzed', 'unavailable')
+        AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.sha256 = b.sha256 AND v.revoked_at IS NULL AND (v.by IN ('human', 'image') OR (v.by = 'model' AND v.producer = ${model})))
+        AND NOT EXISTS (SELECT 1 FROM investigations i WHERE i.sha256 = b.sha256 AND (i.state IN ('queued', 'running') OR (i.state = 'done' AND i.model = ${model})))
+        AND (SELECT count(*) FROM investigations i WHERE i.sha256 = b.sha256 AND i.requested_by = ${AUTO_REQUESTER} AND i.state = 'failed' AND coalesce(i.trace ->> 'quiet', '') <> 'true') < ${AUTO_MAX_FAILURES}
+        AND (SELECT count(*) FROM investigations i WHERE i.sha256 = b.sha256 AND i.requested_by = ${AUTO_REQUESTER} AND i.state = 'failed' AND coalesce(i.trace ->> 'quiet', '') = 'true') < ${AUTO_MAX_QUIET_FAILURES}
+    `.execute(this.db);
+    return rows.rows.map((r) => r.sha256);
+  }
+
+  /** Takes the next queued investigation: admin requests first, then automatic ones, each oldest first. */
   async claim(model: string): Promise<InvestigationRow | null> {
     return this.db.transaction().execute(async (trx) => {
-      const next = await trx.selectFrom('investigations').select(['id', 'sha256']).where('state', '=', 'queued').orderBy('id').limit(1).forUpdate().skipLocked().executeTakeFirst();
+      const next = await trx.selectFrom('investigations').select(['id', 'sha256']).where('state', '=', 'queued')
+        .orderBy(sql`requested_by = ${AUTO_REQUESTER}`).orderBy('id').limit(1).forUpdate().skipLocked().executeTakeFirst();
       if (!next) return null;
       await trx.updateTable('investigations').set({ state: 'running', model }).where('id', '=', next.id).execute();
       return next;

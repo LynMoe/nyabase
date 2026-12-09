@@ -1,6 +1,6 @@
 import {
   zCreateSensorEnrollmentRequest, zPutInspectionVerdictRequest,
-  type InspectionBinaryDto, type InspectionGatewayCaller, type InspectionSensorEnrollmentDto,
+  type InspectionBinaryDto, type InspectionGatewayCaller, type InspectionReanalyzeResponse, type InspectionSensorEnrollmentDto,
 } from '@nyabase/common';
 import type { ZodType } from 'zod';
 import { verdictProblems, type BinaryVerdict } from '../kb/verdicts.js';
@@ -67,4 +67,27 @@ export async function createEnrollment(deps: AdminDeps, caller: InspectionGatewa
 export async function deleteSensor(deps: AdminDeps, caller: InspectionGatewayCaller, id: string): Promise<void> {
   if (!UUID.test(id) || !(await deps.sensors.revoke(id, (deps.now ?? (() => new Date()))()))) throw new HttpError(404, 'NOT_FOUND', 'no such sensor');
   await deps.adminLog.record(caller, 'sensor.revoke', id);
+}
+
+/**
+ * Analyze this binary again. Executable on disk: queued for the analyzer. Otherwise, when it runs on a live host,
+ * it is made fetchable again (the normal request path asks a sensor; the facts in use stay until new ones arrive).
+ */
+export async function reanalyze(deps: AdminDeps, caller: InspectionGatewayCaller, sha256: string): Promise<InspectionReanalyzeResponse> {
+  const row = await deps.binaries.get(requireSha(sha256));
+  if (!row) throw new HttpError(404, 'NOT_FOUND', 'no such binary');
+  const onDisk = row.artifact_size !== null && await deps.artifacts.has(sha256);
+  const hosts = onDisk ? [] : await deps.binaries.hostsRunning(sha256);
+  if (!onDisk && hosts.length === 0) throw new HttpError(409, 'REANALYZE_UNAVAILABLE', 'the executable is not stored and the binary is not running on any live host, so there is nothing to analyze');
+  if (row.facts_state === 'pending' || row.facts_state === 'fetching') {
+    // Already on its way through the normal path (stored: analysis queue; otherwise: fetch request).
+    if (onDisk) deps.onReanalysisQueued?.();
+  } else {
+    if (!onDisk) await deps.binaries.clearArtifact(sha256);
+    await deps.binaries.requestReanalysis(sha256, !onDisk);
+    if (onDisk) deps.onReanalysisQueued?.();
+    else for (const host of hosts) deps.processor.schedule(host);
+  }
+  await deps.adminLog.record(caller, 'binary.reanalyze', sha256, { mode: onDisk ? 'analysis' : 'fetch' });
+  return { queued: true, mode: onDisk ? 'analysis' : 'fetch' };
 }

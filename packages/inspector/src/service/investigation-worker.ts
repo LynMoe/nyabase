@@ -118,7 +118,7 @@ export class InvestigationWorker {
     try {
       const group = await this.findGroup(sha256);
       if (!group) {
-        await deps.investigations.finish(id, 'failed', null, { error: 'the binary is not running undecided anywhere' }, this.now());
+        await deps.investigations.finish(id, 'failed', null, { error: 'the binary is not running undecided anywhere', quiet: true }, this.now());
         return;
       }
       const { bundle, context } = groupCase(group);

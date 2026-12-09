@@ -24,8 +24,8 @@ export interface Extraction {
 export const IGNORED_INTERFACES: readonly RegExp[] = [/^lo$/, /^eth0$/, /^docker0$/, /^br-[0-9a-f]{12}$/, /^veth/];
 
 /**
- * The sensor hashes executables up to this size (tools/sensor snapshot `DEFAULT_HASH_MAX_BYTES`,
- * fetch `DEFAULT_MAX_BYTES`); a bigger executable has no sha256 and therefore no facts.
+ * The sensor used to hash executables only up to this size (now 1 GiB, tools/sensor snapshot `DEFAULT_HASH_MAX_BYTES`;
+ * fetch `DEFAULT_MAX_BYTES` 512 MiB); an unhashed executable bigger than this has no sha256 and therefore no facts.
  */
 export const SENSOR_HASH_CAP_BYTES = 256 * 1024 * 1024;
 

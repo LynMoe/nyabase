@@ -123,8 +123,10 @@ describe.skipIf(!TEST_DATABASE_URL)('stores', () => {
     const row = await binaries.get(sha);
     expect(JSON.stringify(row?.facts)).not.toContain('\\u0000');
     expect((row?.facts as { rustCrates: string[] }).rustCrates).toEqual(['ab']);
-    await binaries.artifactFailed(sha, 'bad\u0000error', NOW);
-    expect((await binaries.get(sha))?.facts_error).toBe('baderror');
+    const other = hex(302);
+    await binaries.recordHost(randomUUID(), seenOf([other]), NOW);
+    await binaries.artifactFailed(other, 'bad\u0000error', NOW);
+    expect((await binaries.get(other))?.facts_error).toBe('baderror');
   });
 
   it('batch failures narrow down to one binary, which fails for good after the solo attempts; analysis failures are not re-fetched', async () => {

@@ -11,6 +11,8 @@ describe('config', () => {
     expect(c.artifacts.maxBytes).toBe(20 * 1024 ** 3);
     expect(c.analyzer.concurrency).toBe(1);
     expect(c.model.enabled).toBe(false);
+    expect(c.model.autoInvestigate).toBe(false);
+    expect(parseConfig(`${BASE}model:\n  enabled: true\n  autoInvestigate: true\n`, {}).model.autoInvestigate).toBe(true);
   });
   it('lets the environment override the file', () => {
     const c = parseConfig(BASE, { INSPECTOR_DATABASE_URL: 'postgres://env/db', INSPECTOR_PORT: '9000', INSPECTOR_BACKEND_URL: 'wss://other/ws/inspector' });

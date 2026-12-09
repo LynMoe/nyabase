@@ -2,7 +2,7 @@ import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely
 import pg from 'pg';
 
 /*
- * Kysely types of the inspector database (migrations/000001_initial.sql). jsonb columns are
+ * Kysely types of the inspector database (migrations/). jsonb columns are
  * written as JSON text (`json()`), because the driver would turn a JS array into a PG array.
  * bigint columns come back as numbers (everything stored here is far below 2^53).
  */
@@ -79,6 +79,10 @@ export interface BinariesTable {
   analysis_solo_failures: Generated<number>;
   /** The analyzer gave up on this executable: it is not fetched again. */
   analysis_failed: Generated<boolean>;
+  /** Analyzer version of the last attempt (successful or not); a failed attempt is not repeated until the analyzer changes. */
+  analysis_version_tried: ColumnType<string | null, string | null | undefined, string | null>;
+  /** An admin asked for this binary to be analyzed again (migration 000003). */
+  reanalyze_requested: Generated<boolean>;
 }
 
 export interface BinaryHostsTable {

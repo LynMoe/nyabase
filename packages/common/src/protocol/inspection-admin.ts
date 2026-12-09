@@ -14,12 +14,17 @@ import { z } from 'zod';
  *          allowed=true: only those; absent: both.
  *          q: case-insensitive substring of the container name or owner username.
  *   GET    /findings/:id                            → InspectionFindingDetailDto
- *   GET    /binaries?state&limit&cursor             → InspectionPage<InspectionBinaryDto>
+ *   GET    /binaries?state&running&limit&cursor     → InspectionPage<InspectionBinaryDto>
  *          state: InspectionBinaryStateFilter, default "all".
+ *          running: InspectionBinaryRunningFilter; default "true" when state=undecided (what the overview counts),
+ *          otherwise "all".
  *   GET    /binaries/:sha256                        → InspectionBinaryDetailDto
  *   PUT    /binaries/:sha256/verdict                zPutInspectionVerdictRequest → InspectionBinaryDto
  *   DELETE /binaries/:sha256/verdict                (human verdict only) → InspectionBinaryDto
  *   POST   /binaries/:sha256/investigate            → 202 { queued: true }
+ *   POST   /binaries/:sha256/reanalyze              → 202 InspectionReanalyzeResponse (409 REANALYZE_UNAVAILABLE: no
+ *          executable on disk and the binary is not running on a live host)
+ *   GET    /stats?days                              → InspectionStatsDto (days 1..60, default 14; days are Asia/Shanghai)
  *   GET    /knowledge-base                          → InspectionKbDto
  *   GET    /sensors                                 → InspectionSensorDto[]
  *   POST   /sensor-enrollments                      zCreateSensorEnrollmentRequest → InspectionSensorEnrollmentDto
@@ -32,6 +37,12 @@ import { z } from 'zod';
 /** `undecided`: no deciding (human or image) verdict; `decided`: has one. */
 export type InspectionBinaryStateFilter = 'undecided' | 'decided' | 'all';
 export const INSPECTION_BINARY_STATE_FILTERS: readonly InspectionBinaryStateFilter[] = ['undecided', 'decided', 'all'];
+/** `true`: running on a live host now (in some host's latest snapshot); `false`: not running anywhere; `all`: both. */
+export type InspectionBinaryRunningFilter = 'true' | 'false' | 'all';
+export const INSPECTION_BINARY_RUNNING_FILTERS: readonly InspectionBinaryRunningFilter[] = ['true', 'false', 'all'];
+/** Statistics window bounds (days). */
+export const INSPECTION_STATS_DEFAULT_DAYS = 14;
+export const INSPECTION_STATS_MAX_DAYS = 60;
 /** Page size bounds for every list (default 50). */
 export const INSPECTION_PAGE_DEFAULT_LIMIT = 50;
 export const INSPECTION_PAGE_MAX_LIMIT = 200;
@@ -89,11 +100,15 @@ export interface InspectionOverviewDto {
     /** Active prohibited findings (allowed and grey categories excluded) by category id. */
     prohibitedByCategory: Record<string, number>;
     /**
-     * Undecided groups in the latest snapshots: a binary, or for an interpreter one
-     * (binary, script) pair, or a process without a hash. Not the same count as
-     * GET /binaries?state=undecided, which lists binaries.
+     * Binaries running on a live host without a deciding (human / image) verdict: exactly the total
+     * GET /binaries?state=undecided (default running=true) lists.
      */
     undecidedBinaries: number;
+    /**
+     * Undecided groups of the latest snapshots that are not a plain binary: interpreter (binary, script)
+     * pairs and processes without an exe hash. Not part of `undecidedBinaries`.
+     */
+    undecidedOtherGroups: number;
     artifactsPending: number;
   };
 }
@@ -202,7 +217,13 @@ export interface InspectionBinaryDto {
   workloadCount: number;
   firstSeenAt: string;
   lastSeenAt: string;
-  factsState: 'pending' | 'fetching' | 'analyzed' | 'unavailable';
+  /**
+   * `not_needed`: decided by a human / image verdict and never fetched (the database keeps `pending`);
+   * the other values are the analysis pipeline's state.
+   */
+  factsState: 'pending' | 'fetching' | 'analyzed' | 'unavailable' | 'not_needed';
+  /** Analyzer version that produced the facts (`<base>+<hash>`); null when none. A different current version queues a re-analysis. */
+  extractorVersion: string | null;
   facts: InspectionBinaryFactsSummaryDto | null;
   /** The deciding verdict (human beats image); null when undecided. */
   verdict: InspectionVerdictDto | null;
@@ -240,4 +261,53 @@ export interface InspectionKbDto {
   families: { id: string; category: string; name: string; aliases: string[] }[];
   signatureCount: number;
   endpointCount: number;
+}
+
+/**
+ * 202 body of `POST /binaries/:sha256/reanalyze`. `analysis`: the executable is on disk and queued for the analyzer;
+ * `fetch`: it is not, and a sensor running it will be asked for it again (the facts in use stay until the new ones arrive).
+ */
+export interface InspectionReanalyzeResponse {
+  queued: true;
+  mode: 'analysis' | 'fetch';
+}
+
+export interface InspectionStatsDayDto {
+  /** YYYY-MM-DD in Asia/Shanghai. */
+  date: string;
+  /** Binaries first seen that day, and what became of them (decided: human beats image; model suggestions never decide). */
+  newBinaries: number;
+  newBinariesUndecided: number;
+  newBinariesDecidedByImage: number;
+  newBinariesDecidedByHuman: number;
+  /** Human verdicts recorded that day (withdrawn ones included). */
+  humanVerdicts: number;
+  /** Investigations finished that day; `auto` = queued by the service itself. */
+  investigationsDone: { auto: number; manual: number };
+  investigationsFailed: { auto: number; manual: number };
+  /** Findings first seen that day by grade (plainly allowed categories left out; findings inactive for 30 days are pruned, so old days may under-count). */
+  newFindings: Record<InspectionGrade, number>;
+}
+
+/** Binaries that have both a live human verdict and a model suggestion. Rates are null when `compared` is 0. */
+export interface InspectionModelAgreementDto {
+  compared: number;
+  /** Same category id. */
+  exactMatches: number;
+  exactRate: number | null;
+  /** Compared binaries whose categories both exist in the KB (or are "benign"); the rest are left out of the two numbers below. */
+  allowedComparable: number;
+  /** Both sides on the same side of allowed / prohibited (`benign` counts as allowed). */
+  allowedAgreements: number;
+  allowedRate: number | null;
+}
+
+export interface InspectionStatsDto {
+  days: number;
+  timezone: 'Asia/Shanghai';
+  /** Oldest first, one entry per day including empty ones. */
+  perDay: InspectionStatsDayDto[];
+  modelAgreement: InspectionModelAgreementDto;
+  /** Binaries currently undecided and running (same number as the overview). */
+  undecidedNow: number;
 }

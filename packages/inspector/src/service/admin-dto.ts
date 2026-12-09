@@ -106,6 +106,9 @@ function factsSummary(facts: Record<string, unknown> | null): InspectionBinaryDt
 }
 
 export function binaryDto(row: BinaryRow, effective: BinaryVerdict | undefined, suggestion: BinaryVerdict | undefined): InspectionBinaryDto {
+  const verdict = effective && effective.by !== 'model' ? effective : undefined;
+  // A decided binary is never fetched (the database keeps `pending`); a stored executable is still analyzed.
+  const notNeeded = row.facts_state === 'pending' && verdict !== undefined && row.artifact_size === null;
   return {
     sha256: row.sha256,
     exePaths: row.exe_paths,
@@ -113,9 +116,10 @@ export function binaryDto(row: BinaryRow, effective: BinaryVerdict | undefined, 
     workloadCount: row.workload_count,
     firstSeenAt: row.first_seen_at.toISOString(),
     lastSeenAt: row.last_seen_at.toISOString(),
-    factsState: row.facts_state,
+    factsState: notNeeded ? 'not_needed' : row.facts_state,
+    extractorVersion: row.extractor_version,
     facts: factsSummary(row.facts),
-    verdict: effective && effective.by !== 'model' ? verdictDto(effective) : null,
+    verdict: verdict ? verdictDto(verdict) : null,
     suggestion: suggestion ? verdictDto(suggestion) : null,
   };
 }

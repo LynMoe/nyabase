@@ -117,7 +117,7 @@ one `investigate` builds). Tests use the small fixture KB in `src/__fixtures__/k
 
 Decisions are recorded, nothing is enforced. One process: the sensor HTTP API, processing, the
 analyzer queue, the Backend control link and (optionally) the model worker. Code in `src/service/`
-(logic) and `src/store/` (Kysely + `migrations/000001_initial.sql`).
+(logic) and `src/store/` (Kysely + `migrations/`; 000001 and 000002 are in production and pinned by `store/migrator.test.ts`, never edit them).
 
 ```
 inspector serve --config inspector.yaml    # env: INSPECTOR_TOKEN (required); overrides INSPECTOR_DATABASE_URL, INSPECTOR_BACKEND_URL,
@@ -136,7 +136,7 @@ dataDir: /var/lib/inspector                   # artifacts/ (executables, mode 06
 analyzer: { image: "nyabase-analyzer:latest", docker: docker, batchTimeoutSeconds: 2400, maxArtifactBytes: 536870912 }
 sensor: { intervalSeconds: 60, pendingIntervalSeconds: 10 }
 artifacts: { maxBytes: 21474836480 }          # LRU by last seen; executables waiting for analysis are never evicted
-model: { enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20 }
+model: { enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20, autoInvestigate: false }
 ```
 
 How it fits together:
@@ -160,6 +160,27 @@ How it fits together:
 - **Verdicts**: `PUT /binaries/:sha/verdict` stores a `human` verdict (producer = caller, the impersonator goes to
   `admin_log`); `DELETE` withdraws human verdicts (history is kept, `revoked_at`). The model only writes `model`
   suggestions (weak evidence); its queue runs when `model.enabled`, at most `maxInvestigationsPerHour`.
+- **Automatic investigation** (`model.autoInvestigate`, needs `model.enabled`, default off; `auto-investigation.ts`): after each host
+  evaluation every investigable undecided group (a plain binary: not a script, not hash-less) is queued as `requested_by = 'auto'`
+  when its facts have settled (`analyzed` or `unavailable`, so the model sees them), no human / image verdict decides it, the
+  configured model has neither a suggestion nor a finished investigation for it, it is not already queued, and fewer than 2 automatic
+  investigations failed (investigations that ended because the binary no longer ran undecided are `quiet` and tolerated up to 5).
+  One batched query per evaluation. The worker claims admin requests before automatic ones; `maxInvestigationsPerHour` bounds both.
+  The bundle is the same one an admin request builds: nothing new goes to the model.
+- **Re-analysis** (`analysis-worker.ts`): the analyzer's version is `<base>+<12 hex>`, a hash of its `.py` sources and of the YARA rules it was
+  given, so it changes by itself when the analyzer or the rules do. The service asks for it at startup (an empty batch, same sandbox flags)
+  and reads it from every batch response. Binaries whose stored `extractor_version` differs (and `unavailable` ones the analyzer gave up on),
+  whose executable is still on disk, are analyzed again, 8 at a time, only when no new binary is waiting. Their old facts stay in use until
+  the new ones are saved; a failed attempt keeps them and is not repeated until the analyzer changes again (`analysis_version_tried`);
+  failure counters and the `analysis_failed` flag are reset. `POST /binaries/:sha256/reanalyze` (admin) queues it by hand: executable on disk
+  = analyze (`mode: analysis`); gone but running on a live host = the sensor is asked for it again, the facts stay (`mode: fetch`,
+  waits behind the sensor's outstanding request); otherwise 409 `REANALYZE_UNAVAILABLE`. Written to `admin_log` as `binary.reanalyze`.
+- **Counts**: `GET /binaries?state=undecided` defaults to `running=true` (in some host's latest snapshot); `running=false|all` shows the rest.
+  The overview's `undecidedBinaries` is exactly that list's size; `undecidedOtherGroups` counts interpreter / hash-less undecided groups.
+  A decided binary that was never fetched is `factsState: "not_needed"` in the DTO (the database keeps `pending`).
+- **Shadow-period statistics**: `GET /stats?days=N` (default 14, max 60, days in Asia/Shanghai): per day the new binaries (and how many are still
+  undecided / decided by image / human), human verdicts, investigations done / failed (auto vs manual) and new findings by grade, plus the
+  model-vs-human agreement over binaries that have both (exact category, and allowed vs prohibited by the KB's `allowed`).
 - After `image-verdicts import`, hosts pick the verdicts up with their next snapshot.
 
 Tests: `NYABASE_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres pnpm --filter @nyabase/inspector test`

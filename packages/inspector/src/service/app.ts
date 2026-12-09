@@ -14,6 +14,7 @@ import { SensorStore, liveSnapshots } from '../store/sensors.js';
 import { pruneOld } from '../store/prune.js';
 import { VerdictStore } from '../store/verdicts.js';
 import { AdminApi } from './admin-api.js';
+import { AutoInvestigator } from './auto-investigation.js';
 import { AnalysisWorker } from './analysis-worker.js';
 import { DockerAnalyzerRunner, stageYaraRules, type AnalyzerRunner } from './analyzer-runner.js';
 import { ArtifactStore } from './artifact-store.js';
@@ -94,9 +95,15 @@ export class InspectorApp {
     });
 
     this.investigationWorker = this.makeInvestigationWorker(overrides.chatClient);
+    const { model } = config;
+    if (this.investigationWorker && model.autoInvestigate && model.name) {
+      const auto = new AutoInvestigator({ investigations: this.investigations, model: model.name, log, onQueued: () => this.investigationWorker?.wake() });
+      this.processor.setUndecidedListener((groups) => auto.consider(groups));
+    }
     this.admin = new AdminApi({
       db: this.db, kb: this.kb, sensors: this.sensors, binaries: this.binaries, findings: this.findings, verdicts: this.verdicts, requests: this.requests,
-      inventory: this.inventory, investigations: this.investigations, adminLog, processor: this.processor, log, publicUrl,
+      inventory: this.inventory, investigations: this.investigations, adminLog, artifacts: this.artifacts, processor: this.processor, log, publicUrl,
+      onReanalysisQueued: () => this.analysis.wake(),
       intervalSeconds: config.sensor.intervalSeconds, onInvestigationQueued: () => this.investigationWorker?.wake(), ...(now ? { now } : {}),
     });
     this.sensorApi = new SensorApi({
@@ -173,6 +180,8 @@ export class InspectorApp {
     // A previous process killed mid-batch leaves its analyzer container running; nothing else owns those names.
     await this.runner.removeLeftovers?.().catch((error: unknown) => this.log(`analyzer cleanup failed: ${errorText(error)}`));
     await reconcileArtifacts(this.binaries, this.artifacts, this.log);
+    // Learn the analyzer's version (an empty batch) before the queue runs: a changed analyzer queues re-analysis.
+    await this.analysis.probeVersion();
     await this.investigations.requeueRunning();
     const address = await this.sensorApi.listen(this.config.listen.port, this.config.listen.address);
     this.log(`sensor API listening on ${address.address}:${address.port} (plain HTTP; terminate TLS in front)`);

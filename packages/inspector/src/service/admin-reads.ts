@@ -1,6 +1,6 @@
 import {
-  INSPECTION_BINARY_STATE_FILTERS, INSPECTION_PAGE_DEFAULT_LIMIT, INSPECTION_PAGE_MAX_LIMIT, zInspectionSnapshot,
-  type InspectionBinaryDetailDto, type InspectionBinaryDto, type InspectionBinaryStateFilter, type InspectionFindingDetailDto, type InspectionKbDto,
+  INSPECTION_BINARY_RUNNING_FILTERS, INSPECTION_BINARY_STATE_FILTERS, INSPECTION_PAGE_DEFAULT_LIMIT, INSPECTION_PAGE_MAX_LIMIT, zInspectionSnapshot,
+  type InspectionBinaryDetailDto, type InspectionBinaryDto, type InspectionBinaryRunningFilter, type InspectionBinaryStateFilter, type InspectionFindingDetailDto, type InspectionKbDto,
   type InspectionOverviewDto, type InspectionPage, type InspectionProcessDto, type InspectionSnapshot, type InspectionWorkloadRefDto,
 } from '@nyabase/common';
 import { NyabaseAttribution } from '../attribution/nyabase.js';
@@ -52,8 +52,9 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
   const now = (deps.now ?? (() => new Date()))();
   const inventory = await deps.inventory.load();
   const v = new InventoryView(inventory?.inventory ?? null);
-  const [sensors, counts, hosts, pending] = await Promise.all([
+  const [sensors, counts, hosts, pending, undecidedBinaries] = await Promise.all([
     deps.sensors.list(), deps.findings.activeCounts(), liveSnapshots(deps.db).select('host_snapshots.evaluation').execute(), deps.requests.pendingCount(),
+    deps.binaries.countUndecidedRunning(),
   ]);
   let workloads = 0;
   let processes = 0;
@@ -63,14 +64,14 @@ export async function overview(deps: AdminDeps): Promise<InspectionOverviewDto> 
     if (!evaluation) continue;
     workloads += evaluation.counts.workloads;
     processes += evaluation.counts.processes;
-    for (const key of evaluation.undecidedKeys) undecided.add(key);
+    for (const key of evaluation.undecidedKeys) if (!SHA256.test(key)) undecided.add(key);
   }
   return {
     mode: 'shadow',
     kbVersion: deps.kb.kb.version,
     inventoryAt: inventory?.receivedAt.toISOString() ?? null,
     sensors: sensors.map((s) => sensorDto(s, v, deps.intervalSeconds, now)),
-    counts: { workloads, processes, activeFindings: counts.byGrade, prohibitedByCategory: counts.prohibitedByCategory, undecidedBinaries: undecided.size, artifactsPending: pending },
+    counts: { workloads, processes, activeFindings: counts.byGrade, prohibitedByCategory: counts.prohibitedByCategory, undecidedBinaries, undecidedOtherGroups: undecided.size, artifactsPending: pending },
   };
 }
 
@@ -126,8 +127,12 @@ async function pageOrBadCursor<T>(load: () => Promise<T>): Promise<T> {
 export async function listBinaries(deps: AdminDeps, query: Record<string, string>): Promise<InspectionPage<InspectionBinaryDto>> {
   const state = (query.state ?? 'all') as InspectionBinaryStateFilter;
   if (!INSPECTION_BINARY_STATE_FILTERS.includes(state)) throw new HttpError(400, 'INVALID_QUERY', 'state must be undecided, decided or all');
+  const running = (query.running ?? (state === 'undecided' ? 'true' : 'all')) as InspectionBinaryRunningFilter;
+  if (!INSPECTION_BINARY_RUNNING_FILTERS.includes(running)) throw new HttpError(400, 'INVALID_QUERY', 'running must be true, false or all');
   const limit = pageLimit(query);
-  const page = await pageOrBadCursor(() => deps.binaries.page({ ...(state === 'all' ? {} : { decided: state }), limit, ...(query.cursor ? { cursor: query.cursor } : {}) }));
+  const page = await pageOrBadCursor(() => deps.binaries.page({
+    ...(state === 'all' ? {} : { decided: state }), ...(running === 'all' ? {} : { running: running === 'true' }), limit, ...(query.cursor ? { cursor: query.cursor } : {}),
+  }));
   return { items: await binaryDtos(deps, page.rows), nextCursor: page.nextCursor };
 }
 

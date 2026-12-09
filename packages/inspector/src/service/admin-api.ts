@@ -1,7 +1,8 @@
 import { inspectionGatewayMinimumRole, roleAtLeast, type InspectionGatewayRequest, type InspectionGatewayResponse } from '@nyabase/common';
 import type { AdminDeps } from './admin-deps.js';
 import { binaryDetail, findingDetail, knowledgeBase, listBinaries, listFindings, listSensors, overview, requireSha } from './admin-reads.js';
-import { createEnrollment, deleteSensor, deleteVerdict, investigate, putVerdict } from './admin-writes.js';
+import { createEnrollment, deleteSensor, deleteVerdict, investigate, putVerdict, reanalyze } from './admin-writes.js';
+import { stats } from './admin-stats.js';
 import { HttpError } from './http-util.js';
 import { errorText } from './log.js';
 
@@ -30,6 +31,8 @@ const ROUTES: Route[] = [
   { method: 'PUT', pattern: /^\/binaries\/([^/]+)\/verdict$/, handle: async (d, r, p) => ok(await putVerdict(d, r.caller, requireSha(p[0] as string), r.body)) },
   { method: 'DELETE', pattern: /^\/binaries\/([^/]+)\/verdict$/, handle: async (d, r, p) => ok(await deleteVerdict(d, r.caller, requireSha(p[0] as string))) },
   { method: 'POST', pattern: /^\/binaries\/([^/]+)\/investigate$/, handle: async (d, r, p) => ({ status: 202, body: await investigate(d, r.caller, requireSha(p[0] as string)) }) },
+  { method: 'POST', pattern: /^\/binaries\/([^/]+)\/reanalyze$/, handle: async (d, r, p) => ({ status: 202, body: await reanalyze(d, r.caller, requireSha(p[0] as string)) }) },
+  { method: 'GET', pattern: /^\/stats$/, handle: async (d, r) => ok(await stats(d, r.query)) },
   { method: 'GET', pattern: /^\/knowledge-base$/, handle: async (d) => ok(knowledgeBase(d)) },
   { method: 'GET', pattern: /^\/sensors$/, handle: async (d) => ok(await listSensors(d)) },
   { method: 'POST', pattern: /^\/sensor-enrollments$/, handle: async (d, r) => ({ status: 201, body: await createEnrollment(d, r.caller, r.body) }) },

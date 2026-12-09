@@ -6,8 +6,10 @@ executables collected by the sensor and prints **facts** (`BinaryFacts`,
 `packages/inspector/src/analyzers/contract.ts` (batch JSON on stdin, one result
 per item in request order on stdout, exit 0 even if single items fail; non-zero
 only when the batch cannot run: bad request = 2, a YARA rule file that does not
-compile = 3, message on stderr). `version` in the response is `VERSION` in
-`extract.py`; bump it whenever facts change (it is part of the cache key).
+compile = 3, message on stderr). `version` in the response is
+`<BASE_VERSION>+<12 hex>`: the hash covers every `.py` source of the analyzer and the `.yar` files of the
+request's `yaraDir`, so it changes by itself whenever the code or the rules change (the inspector re-analyzes
+binaries whose stored version differs). An empty `items` list is a valid batch and just reports the version.
 
 ## What it extracts
 

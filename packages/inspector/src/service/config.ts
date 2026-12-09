@@ -52,7 +52,9 @@ export const zInspectorConfig = z.object({
     envFile: z.string().nullable().default(null),
     name: z.string().nullable().default(null),
     maxInvestigationsPerHour: z.number().int().positive().default(20),
-  }).default({ enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20 }),
+    /** Queue investigations by itself for undecided binaries (needs `enabled`); admin requests always go first. */
+    autoInvestigate: z.boolean().default(false),
+  }).default({ enabled: false, envFile: null, name: null, maxInvestigationsPerHour: 20, autoInvestigate: false }),
 }).strict();
 export type InspectorConfig = z.infer<typeof zInspectorConfig>;
 

@@ -114,8 +114,14 @@ export class HostProcessor {
   private readonly state = new Map<string, { running: boolean; dirty: boolean }>();
   private readonly flights = new Set<Promise<void>>();
   private stopped = false;
+  private undecidedListener: ((groups: PipelineResult['report']['undecided']) => Promise<unknown>) | null = null;
 
   constructor(private readonly deps: ProcessingDeps) {}
+
+  /** Called with the host's undecided groups after each evaluation (automatic model investigation). Must not throw. */
+  setUndecidedListener(listener: (groups: PipelineResult['report']['undecided']) => Promise<unknown>): void {
+    this.undecidedListener = listener;
+  }
 
   private now(): Date {
     return (this.deps.now ?? (() => new Date()))();
@@ -180,27 +186,32 @@ export class HostProcessor {
     await deps.findings.applyEvaluation(serverId, randomUUID(), row.taken_at, findingUpserts(result, deps.kb));
     const seen = seenBinaries(snapshot, result);
     await deps.binaries.recordHost(serverId, seen, now);
-    await this.queueArtifacts(row.sensor_id, snapshot, result, verdicts, seen, now);
+    await this.queueArtifacts(serverId, row.sensor_id, snapshot, result, verdicts, seen, now);
 
     const evaluation: HostEvaluation = {
       counts: { workloads: result.report.counts.workloads, processes: result.report.counts.processes, findings: result.report.counts.findings },
       undecidedKeys: result.report.undecided.map((g) => g.key),
     };
     await deps.db.updateTable('host_snapshots').set({ evaluation: json(evaluation), evaluated_at: now }).where('sensor_id', '=', row.sensor_id).where('taken_at', '=', row.taken_at).execute();
+    await this.undecidedListener?.(result.report.undecided);
     deps.onEvaluated?.(serverId);
   }
 
-  private async queueArtifacts(sensorId: string, snapshot: InspectionSnapshot, result: PipelineResult, verdicts: ReadonlyMap<string, BinaryVerdict>, seen: readonly SeenBinary[], now: Date): Promise<void> {
+  private async queueArtifacts(serverId: string, sensorId: string, snapshot: InspectionSnapshot, result: PipelineResult, verdicts: ReadonlyMap<string, BinaryVerdict>, seen: readonly SeenBinary[], now: Date): Promise<void> {
     const { deps } = this;
-    const wanted = result.extraction.missingFacts.filter((sha) => {
-      const verdict = verdicts.get(sha);
-      return verdict === undefined || verdict.by === 'model';
-    });
+    // Executables an admin asked to have analyzed again but that are gone from disk are fetched even when a verdict decides them.
+    const wanted = [...new Set([
+      ...result.extraction.missingFacts.filter((sha) => {
+        const verdict = verdicts.get(sha);
+        return verdict === undefined || verdict.by === 'model';
+      }),
+      ...await deps.binaries.reanalysisWantedOn(serverId),
+    ])];
     if (wanted.length === 0) return;
     const sizeOf = new Map(seen.map((s) => [s.sha256, s.size ?? 0]));
     const eligible = await deps.binaries.needingArtifact(wanted, now, deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
     const tooLarge = [...eligible].filter((sha) => (sizeOf.get(sha) ?? 0) > deps.maxArtifactBytes);
-    if (tooLarge.length > 0) await deps.binaries.setState(tooLarge, 'unavailable', now, 'executable is larger than the analyzer limit');
+    if (tooLarge.length > 0) await deps.binaries.setStateKeepingFacts(tooLarge, 'unavailable', now, 'executable is larger than the analyzer limit');
     const candidates = [...eligible].filter((sha) => !tooLarge.includes(sha)).sort();
     if (candidates.length === 0 || await deps.requests.open(sensorId)) return;
     if (deps.maxStoredBytes !== undefined && await deps.binaries.pendingArtifactBytes() > deps.maxStoredBytes) return;
@@ -224,6 +235,6 @@ export class HostProcessor {
     }
     if (items.length === 0) return;
     const created = await deps.requests.create(sensorId, items, now);
-    if (created) await deps.binaries.setState(items.map((i) => i.sha256), 'fetching', now);
+    if (created) await deps.binaries.setStateKeepingFacts(items.map((i) => i.sha256), 'fetching', now);
   }
 }

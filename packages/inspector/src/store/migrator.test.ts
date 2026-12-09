@@ -1,12 +1,18 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultMigrationsDir, discoverMigrations, pendingMigrations, type SqlMigration } from './migrator.js';
 
 /*
- * Released migrations are frozen: the service refuses to start when an applied file changed. Nothing is
- * released yet, so 000001 may still change; when the first version ships, add `version: sha256` here
- * (and never edit that file again — schema changes are new NNNNNN_name.sql files).
+ * Released migrations are frozen: the service refuses to start when an applied file changed. 000001 and 000002
+ * are in production. When a new migration is deployed, add `version: sha256` here (and never edit that file
+ * again — schema changes are new NNNNNN_name.sql files).
  */
-export const RELEASED_MIGRATION_CHECKSUMS: Record<string, string> = {};
+export const RELEASED_MIGRATION_CHECKSUMS: Record<string, string> = {
+  '000001': 'b906e9a9fbeccb3a7a95069c512993d3f92084ce81b2898e177ed38bab17551f',
+  '000002': '858e58451fafe3fcc11dbc26e8ef9979aff82fbd88584f1453580ed3cf31f8ad',
+};
 
 const migration = (version: string, name: string, checksum: string): SqlMigration => ({ version, name, sql: 'select 1', checksum });
 
@@ -17,6 +23,15 @@ describe('migration freeze', () => {
     migrations.forEach((m, i) => expect(m.version).toBe(String(i + 1).padStart(6, '0')));
     for (const [version, checksum] of Object.entries(RELEASED_MIGRATION_CHECKSUMS)) {
       expect(migrations.find((m) => m.version === version)?.checksum).toBe(checksum);
+    }
+  });
+
+  it('pins the raw bytes of the files that are in production', () => {
+    const dir = defaultMigrationsDir();
+    for (const [version, checksum] of Object.entries(RELEASED_MIGRATION_CHECKSUMS)) {
+      const file = readdirSync(dir).find((name) => name.startsWith(`${version}_`));
+      expect(file, `migration ${version} exists`).toBeDefined();
+      expect(createHash('sha256').update(readFileSync(join(dir, file as string))).digest('hex')).toBe(checksum);
     }
   });
 });

@@ -22,7 +22,7 @@ import buildinfo
 import elfinfo
 import notable
 
-VERSION = "2"
+BASE_VERSION = "2"
 MAX_FILE = 512 << 20
 ITEM_BUDGET = 150  # seconds per item
 TLSH_CAP = 64 << 20
@@ -250,6 +250,19 @@ def run_item(item, rules):
         return {"ok": False, "sha256": sha, "error": f"{type(e).__name__}: {e}"[:500]}
 
 
+def analyzer_version(yara_dir):
+    """`<base>+<12 hex>`: the hash covers every .py source of this analyzer and the YARA rule files it was given,
+    so the version changes whenever the code or the rules do (the inspector re-analyzes on a change)."""
+    h = hashlib.sha256()
+    for p in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        h.update(b"py\0" + p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    if yara_dir:
+        root = Path(yara_dir)
+        for p in sorted(root.rglob("*.yar")):
+            h.update(b"yar\0" + str(p.relative_to(root)).encode() + b"\0" + p.read_bytes() + b"\0")
+    return f"{BASE_VERSION}+{h.hexdigest()[:12]}"
+
+
 def main():
     try:
         req = json.load(sys.stdin)
@@ -261,7 +274,7 @@ def main():
     signal.signal(signal.SIGALRM, _on_alarm)
     rules = load_yara(req.get("yaraDir"))
     results = [run_item(it, rules) for it in req["items"]]
-    json.dump({"extractor": "elf-static", "version": VERSION, "results": results}, sys.stdout)
+    json.dump({"extractor": "elf-static", "version": analyzer_version(req.get("yaraDir")), "results": results}, sys.stdout)
     sys.stdout.write("\n")
     return 0
 
