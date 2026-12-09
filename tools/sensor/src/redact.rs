@@ -81,7 +81,9 @@ const fn spec(flag: &'static str, kind: Kind, attached: bool, separate: bool) ->
 
 /// Tools (matched on the basename of one of the first arguments) whose short flags carry credentials.
 /// Long flags with sensitive names need no entry: the generic rules catch them. This is the only list.
-const CREDENTIAL_TOOLS: &[(&[&str], &[FlagSpec])] = &[
+/// Each entry: tool names, credential flags, and the other short flags that take a value (a cluster
+/// stops being parsed at one: `-opool:3333` is a pool address, not an `-o` flag followed by flags).
+const CREDENTIAL_TOOLS: &[(&[&str], &[FlagSpec], &str)] = &[
     (
         &["curl"],
         &[
@@ -90,8 +92,9 @@ const CREDENTIAL_TOOLS: &[(&[&str], &[FlagSpec])] = &[
             spec("-U", Kind::UserPass, true, true),
             spec("--proxy-user", Kind::UserPass, false, true),
         ],
+        "AbcCdeEFHKmoPQrtTwxXyYz",
     ),
-    (&["sshpass"], &[spec("-p", Kind::Whole, true, true)]),
+    (&["sshpass"], &[spec("-p", Kind::Whole, true, true)], "fdP"),
     (
         &[
             "ss-local",
@@ -103,10 +106,12 @@ const CREDENTIAL_TOOLS: &[(&[&str], &[FlagSpec])] = &[
             "ssserver",
         ],
         &[spec("-k", Kind::Whole, true, true)],
+        "splmaftcbdn",
     ),
     (
         &["redis-cli", "valkey-cli", "redis-benchmark"],
         &[spec("-a", Kind::Whole, true, true)],
+        "hpusrin",
     ),
     (
         &[
@@ -119,10 +124,15 @@ const CREDENTIAL_TOOLS: &[(&[&str], &[FlagSpec])] = &[
             "mysqlimport",
         ],
         &[spec("-p", Kind::Whole, true, false)],
+        "huPSeDt",
     ),
     (
         &["xmrig", "minerd", "cpuminer", "cpuminer-opt"],
-        &[spec("-p", Kind::Whole, true, true)],
+        &[
+            spec("-p", Kind::Whole, true, true),
+            spec("-O", Kind::UserPass, true, true),
+        ],
+        "oautcrRlx",
     ),
 ];
 
@@ -262,18 +272,21 @@ fn basename(arg: &str) -> &str {
     arg.rsplit('/').next().unwrap_or(arg)
 }
 
-/// Credential flags of the tool named by one of the first arguments (`sudo curl …`, `env X=1 sshpass …`).
-fn tool_flags(args: &[String]) -> Vec<&'static FlagSpec> {
+/// Credential flags (and the other value-taking short flags) of the tool named by one of the first
+/// arguments (`sudo curl …`, `env X=1 sshpass …`).
+fn tool_flags(args: &[String]) -> (Vec<&'static FlagSpec>, String) {
     let mut out = Vec::new();
+    let mut value_flags = String::new();
     for arg in args.iter().take(4) {
         let name = basename(arg);
-        for (names, flags) in CREDENTIAL_TOOLS {
+        for (names, flags, values) in CREDENTIAL_TOOLS {
             if names.contains(&name) {
                 out.extend(flags.iter());
+                value_flags.push_str(values);
             }
         }
     }
-    out
+    (out, value_flags)
 }
 
 fn redact_by_kind(value: &str, kind: Kind) -> String {
@@ -335,7 +348,11 @@ fn apply_tool_flag(arg: &str, flags: &[&FlagSpec]) -> Option<(String, Option<Pen
 /// cluster ends there (getopt). Characters before it are not interpreted, so a non-credential option
 /// that takes a value (`-hpool`) can be over-redacted; that is accepted. Clusters led by the credential
 /// flag itself (`-uuser`) are handled by `apply_tool_flag`. Other flags are left untouched.
-fn apply_cluster(arg: &str, flags: &[&FlagSpec]) -> Option<(String, Option<Pending>)> {
+fn apply_cluster(
+    arg: &str,
+    flags: &[&FlagSpec],
+    value_flags: &str,
+) -> Option<(String, Option<Pending>)> {
     let body = arg.strip_prefix('-')?;
     if body.len() < 2 || body.starts_with('-') {
         return None;
@@ -347,6 +364,9 @@ fn apply_cluster(arg: &str, flags: &[&FlagSpec]) -> Option<(String, Option<Pendi
         let Some(f) = flags.iter().find(|f| {
             f.flag.len() == 2 && !f.flag.starts_with("--") && f.flag[1..] == *c.to_string()
         }) else {
+            if value_flags.contains(c) {
+                return None; // the rest of the cluster is that flag's value, not more flags
+            }
             continue;
         };
         if i == 0 {
@@ -379,16 +399,33 @@ pub fn redact_argv(args: &[String]) -> Vec<String> {
 
 /// `depth` counts nested shell `-c` scripts.
 pub(crate) fn redact_argv_depth(args: &[String], depth: usize) -> Vec<String> {
-    let flags = tool_flags(args);
-    let shell = crate::redact_shell::shell_context(args);
+    if depth <= 4 {
+        if let Some(start) = crate::redact_shell::ssh_remote_start(args) {
+            let mut out = redact_plain(&args[..start], depth);
+            out.extend(crate::redact_shell::redact_remote(&args[start..], depth));
+            return out;
+        }
+    }
+    redact_plain(args, depth)
+}
+
+fn redact_plain(args: &[String], depth: usize) -> Vec<String> {
+    let (flags, value_flags) = tool_flags(args);
+    let mut shell = false;
     let mut out = Vec::with_capacity(args.len());
     let mut pending: Option<Pending> = None;
     let mut script_next = false;
     for arg in args {
-        if std::mem::take(&mut script_next) {
-            out.push(crate::redact_shell::redact_script(arg, depth + 1));
+        if script_next {
+            out.push(if arg == "--" {
+                arg.clone() // `bash -c -- 'script'`: the script is still to come
+            } else {
+                script_next = false;
+                crate::redact_shell::redact_script(arg, depth + 1)
+            });
             continue;
         }
+        shell |= crate::redact_shell::is_shell(arg);
         if shell {
             if crate::redact_shell::is_command_flag(arg) {
                 out.push(arg.clone());
@@ -415,7 +452,7 @@ pub(crate) fn redact_argv_depth(args: &[String], depth: usize) -> Vec<String> {
             _ => {}
         }
         if let Some((text, next)) =
-            apply_tool_flag(arg, &flags).or_else(|| apply_cluster(arg, &flags))
+            apply_tool_flag(arg, &flags).or_else(|| apply_cluster(arg, &flags, &value_flags))
         {
             out.push(text);
             pending = next;

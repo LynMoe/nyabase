@@ -1,4 +1,4 @@
-//! `fetch`: re-read requested executables through /proc/<pid>/exe and emit a tar of those still matching.
+//! `fetch`: re-read requested executables through /proc/<pid>/exe and emit a tar with one entry per requested sha256 (verified by the consumer; see `errors.json`).
 
 use crate::model::ArtifactRequest;
 use crate::parse::parse_stat;
@@ -231,14 +231,14 @@ fn append<W: Write>(builder: &mut tar::Builder<W>, name: &str, data: &[u8]) -> s
     builder.append_data(&mut header, name, data)
 }
 
-/// Writes the tar to `out`: one `<sha256>` entry per verified artifact, then `errors.json`.
+/// Writes the tar to `out`: one `<sha256>` entry per readable artifact, then `errors.json`.
 pub fn run_fetch<W: Write>(
     proc_root: &Path,
     reqs: &[ArtifactRequest],
     max_bytes: u64,
     out: W,
 ) -> std::io::Result<()> {
-    run_fetch_with(reqs, out, |req| {
+    run_fetch_with(reqs, out, u64::MAX, |req| {
         let exe = open_checked(proc_root, req, max_bytes)?;
         Ok(Box::new(DirectSource {
             left: exe.size,
@@ -256,6 +256,7 @@ pub fn run_fetch<W: Write>(
 pub fn run_fetch_with<W: Write>(
     reqs: &[ArtifactRequest],
     out: W,
+    budget: u64,
     mut open: impl FnMut(&ArtifactRequest) -> Result<Box<dyn Source>, String>,
 ) -> std::io::Result<()> {
     let mut by_hash: BTreeMap<&str, Vec<&ArtifactRequest>> = BTreeMap::new();
@@ -264,10 +265,12 @@ pub fn run_fetch_with<W: Write>(
     }
     let mut builder = tar::Builder::new(out);
     let mut errors = Vec::new();
+    // Tar bytes still available for entries: errors.json and the end blocks are kept back.
+    let mut room = budget.saturating_sub(TAR_TAIL_RESERVE);
     for (sha, candidates) in by_hash {
         let mut failures = Vec::new();
         for req in candidates {
-            let src = match open(req) {
+            let mut src = match open(req) {
                 Ok(src) => src,
                 Err(e) => {
                     failures.push(e);
@@ -275,6 +278,32 @@ pub fn run_fetch_with<W: Write>(
                 }
             };
             let size = src.size();
+            let needs = entry_bytes(size);
+            if needs > room {
+                failures.push(format!(
+                    "pid {}: over the upload budget (entry needs {needs} bytes, {room} left)",
+                    req.pid
+                ));
+                continue;
+            }
+            // Nothing is committed to the tar until the first chunk is in: a candidate that opens but
+            // cannot be read falls through to the next pid with the same sha256.
+            let first = match src.next_chunk() {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) if size == 0 => Vec::new(),
+                Ok(None) => {
+                    failures.push(format!(
+                        "pid {}: exe ended after 0 of {size} bytes",
+                        req.pid
+                    ));
+                    continue;
+                }
+                Err(e) => {
+                    failures.push(e);
+                    continue;
+                }
+            };
+            room -= needs;
             let mut reader = EntryReader {
                 src,
                 size,
@@ -282,7 +311,7 @@ pub fn run_fetch_with<W: Write>(
                 sent: 0,
                 real: 0,
                 hasher: Sha256::new(),
-                chunk: Vec::new(),
+                chunk: first,
                 pos: 0,
                 error: None,
                 ended: false,
@@ -308,6 +337,14 @@ pub fn run_fetch_with<W: Write>(
     let json = serde_json::to_vec(&errors).unwrap_or_else(|_| b"[]".to_vec());
     append(&mut builder, "errors.json", &json)?;
     builder.into_inner()?.flush()
+}
+
+/// Room kept back for `errors.json` (one header, 64 KiB of body) and the two end-of-archive blocks.
+const TAR_TAIL_RESERVE: u64 = 512 + 64 * 1024 + 1024;
+
+/// Tar bytes of an entry: a header block and the content rounded up to whole blocks.
+fn entry_bytes(size: u64) -> u64 {
+    512 + size.div_ceil(512) * 512
 }
 
 #[cfg(test)]
@@ -420,7 +457,7 @@ mod tests {
         };
         let mut out = Vec::new();
         let mut src = Some(src);
-        run_fetch_with(&[req], &mut out, |_| {
+        run_fetch_with(&[req], &mut out, u64::MAX, |_| {
             Ok(Box::new(src.take().unwrap()) as Box<dyn Source>)
         })
         .unwrap();
@@ -500,7 +537,7 @@ mod tests {
             }
         }
         let sha = req.sha256.clone();
-        run_fetch_with(&[req.clone()], Count(&mut written), |r| {
+        run_fetch_with(&[req.clone()], Count(&mut written), u64::MAX, |r| {
             let exe = open_checked(&root, r, DEFAULT_MAX_BYTES)?;
             let direct = DirectSource {
                 left: exe.size,
@@ -522,5 +559,67 @@ mod tests {
         let got = fetch(&root, &req, DEFAULT_MAX_BYTES);
         assert_eq!(got[0].0, sha);
         assert_eq!(got[1].1, b"[]");
+    }
+
+    fn good_source() -> Scripted {
+        Scripted {
+            size: 100,
+            chunks: vec![vec![1u8; 100]],
+            then: None,
+        }
+    }
+
+    #[test]
+    fn items_over_the_upload_budget_are_skipped_with_an_error() {
+        let sha_a = "a".repeat(64);
+        let sha_b = "b".repeat(64);
+        let reqs = [sha_a.clone(), sha_b.clone()].map(|sha256| ArtifactRequest {
+            pid: 3,
+            start_ticks: "1".into(),
+            sha256,
+        });
+        // Room for exactly one 100-byte entry (512 + 512) beyond the reserved tail.
+        let budget = TAR_TAIL_RESERVE + entry_bytes(100);
+        let mut out = Vec::new();
+        run_fetch_with(&reqs, &mut out, budget, |_| {
+            Ok(Box::new(good_source()) as Box<dyn Source>)
+        })
+        .unwrap();
+        assert!(out.len() as u64 <= budget);
+        let got = entries(&out);
+        let names: Vec<_> = got.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, [sha_a.as_str(), "errors.json"]);
+        let errors = String::from_utf8_lossy(&got[1].1);
+        assert!(
+            errors.contains(&sha_b) && errors.contains("over the upload budget"),
+            "{errors}"
+        );
+    }
+
+    #[test]
+    fn a_candidate_that_cannot_be_read_falls_through_to_the_next_pid() {
+        let sha = hex(&Sha256::digest(vec![1u8; 100]));
+        let reqs = [4, 5].map(|pid| ArtifactRequest {
+            pid,
+            start_ticks: "1".into(),
+            sha256: sha.clone(),
+        });
+        let mut out = Vec::new();
+        run_fetch_with(&reqs, &mut out, u64::MAX, |req| {
+            Ok(Box::new(if req.pid == 4 {
+                Scripted {
+                    size: 100,
+                    chunks: vec![],
+                    then: Some("pid 4: read exe: boom".into()),
+                }
+            } else {
+                good_source()
+            }) as Box<dyn Source>)
+        })
+        .unwrap();
+        let got = entries(&out);
+        assert_eq!(got[0], (sha, vec![1u8; 100]));
+        let errors = String::from_utf8_lossy(&got[1].1);
+        assert!(errors.contains("pid 4: read exe: boom"), "{errors}");
     }
 }

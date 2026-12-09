@@ -24,6 +24,8 @@ const FETCH_MAX_ITEMS: usize = 16;
 const READ_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Reads still stuck (abandoned but not returned) before new items fail fast instead of spawning more.
 const STUCK_READ_LIMIT: usize = 4;
+/// The sensor exits (systemd restarts it) when the stuck count has stayed at the limit this long.
+const STUCK_EXIT_AFTER: Duration = Duration::from_secs(600);
 /// Assumed minimum upload speed when sizing the PUT's overall bound.
 const UPLOAD_MIN_BYTES_PER_SEC: u64 = 2 * 1024 * 1024;
 const PUT_BASE: Duration = Duration::from_secs(120);
@@ -128,6 +130,17 @@ struct GuardedSource {
     stream: ItemStream<Msg>,
     size: u64,
     pid: u32,
+    delivered: u64,
+}
+
+impl Drop for GuardedSource {
+    /// Everything was delivered: wait for the job to end (it has nothing left to do), so the worker
+    /// thread is reused instead of being written off as abandoned when the stream is dropped.
+    fn drop(&mut self) {
+        if self.delivered >= self.size {
+            while matches!(self.stream.recv(), Next::Item(_)) {}
+        }
+    }
 }
 
 impl Source for GuardedSource {
@@ -137,7 +150,10 @@ impl Source for GuardedSource {
 
     fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self.stream.recv() {
-            Next::Item(Msg::Chunk(c)) => Ok(Some(c)),
+            Next::Item(Msg::Chunk(c)) => {
+                self.delivered += c.len() as u64;
+                Ok(Some(c))
+            }
             Next::Item(Msg::Failed(e)) => Err(e),
             Next::Item(Msg::Opened(_)) | Next::End => Ok(None),
             Next::TimedOut => Err(format!("pid {}: read timed out", self.pid)),
@@ -156,7 +172,14 @@ fn open_guarded(
     let pid = req.pid;
     let stream = {
         let mut probe = probe.lock().unwrap_or_else(|e| e.into_inner());
-        if probe.at_limit() {
+        if let Some(stuck) = probe.saturated_for(Instant::now()) {
+            if stuck >= STUCK_EXIT_AFTER {
+                crate::util::log(&format!(
+                    "FATAL {STUCK_READ_LIMIT} artifact reads stuck for {}s; exiting so the supervisor restarts the sensor",
+                    stuck.as_secs()
+                ));
+                std::process::exit(1);
+            }
             return Err(format!(
                 "pid {pid}: not read, {} earlier reads are still stuck",
                 probe.abandoned_threads()
@@ -176,10 +199,7 @@ fn open_guarded(
                 return;
             }
             let outcome = read_chunks(&mut exe.file, exe.size, pid, Some(progress), |chunk| {
-                let waiting = Instant::now();
-                let sent = tx.send(Msg::Chunk(chunk)).is_ok();
-                progress.postpone(waiting.elapsed());
-                sent
+                progress.while_consumer_busy(|| tx.send(Msg::Chunk(chunk)).is_ok())
             });
             if let Err(e) = outcome {
                 let _ = tx.send(Msg::Failed(e));
@@ -190,7 +210,12 @@ fn open_guarded(
         return Err(format!("pid {pid}: read worker unavailable"));
     };
     match stream.recv() {
-        Next::Item(Msg::Opened(size)) => Ok(Box::new(GuardedSource { stream, size, pid })),
+        Next::Item(Msg::Opened(size)) => Ok(Box::new(GuardedSource {
+            stream,
+            size,
+            pid,
+            delivered: 0,
+        })),
         Next::Item(Msg::Failed(e)) => Err(e),
         Next::Item(Msg::Chunk(_)) | Next::End => {
             Err(format!("pid {pid}: read failed (worker ended early)"))
@@ -206,7 +231,7 @@ fn produce<W: Write>(
     max_bytes: u64,
     out: W,
 ) -> io::Result<()> {
-    run_fetch_with(items, out, |req| {
+    run_fetch_with(items, out, ARTIFACT_MAX_BYTES, |req| {
         open_guarded(probe, proc_root, req, max_bytes)
     })
 }
@@ -364,8 +389,46 @@ mod tests {
     }
 
     #[test]
-    fn put_deadline_scales_with_the_job() {
-        assert!(put_deadline(16) > put_deadline(1));
-        assert!(put_deadline(1) > Duration::from_secs(600));
+    fn put_deadline_covers_every_read_and_the_upload() {
+        let per_item = READ_OPEN_TIMEOUT + hash_deadline(DEFAULT_MAX_BYTES);
+        let upload = Duration::from_secs(ARTIFACT_MAX_BYTES / UPLOAD_MIN_BYTES_PER_SEC);
+        for n in [1u32, 16] {
+            assert_eq!(put_deadline(n as usize), PUT_BASE + per_item * n + upload);
+        }
+    }
+
+    #[test]
+    fn the_job_fits_the_upload_cap_even_when_every_item_fails() {
+        let root = proc_dir("cap");
+        // Two 400 MiB sparse executables whose content does not match: both entries are padded or
+        // full-size, so the second must be skipped to stay under the 768 MiB cap.
+        let items: Vec<_> = (1..=2u32)
+            .map(|pid| {
+                let exe = add_pid(&root, pid);
+                std::fs::File::create(&exe)
+                    .unwrap()
+                    .set_len(400 * 1024 * 1024)
+                    .unwrap();
+                req(pid, &format!("{pid:0>64}"))
+            })
+            .collect();
+        let probe = Mutex::new(Probe::new(Duration::from_secs(30), 4));
+        let mut counted = 0u64;
+        struct Count<'a>(&'a mut u64);
+        impl Write for Count<'_> {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                *self.0 += b.len() as u64;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let out = Capped {
+            inner: Count(&mut counted),
+            left: ARTIFACT_MAX_BYTES,
+        };
+        produce(&probe, &root, &items, DEFAULT_MAX_BYTES, out).unwrap();
+        assert!(counted <= ARTIFACT_MAX_BYTES);
     }
 }

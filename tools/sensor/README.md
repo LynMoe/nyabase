@@ -30,8 +30,13 @@ nyabase-sensor run      --inspector URL --credential-file F [--ca FILE] [--inter
   The path is the one in `/proc/<pid>/cgroup`, so the sensor must run in the **host cgroup namespace**
   (`--cgroupns=host`); in a private cgroup namespace the paths are relative to its root and the defaults match nothing.
 - `fetch` re-reads each requested executable through `/proc/<pid>/exe`, checks that `/proc/<pid>/stat` start
-  ticks still match, hashes it, and puts it in the tar as `<sha256>` only if the hash equals the requested one.
-  Problems are listed in the final entry `errors.json` (always present, `[]` when clean).
+  ticks still match, and streams it into the tar as an entry named by the requested `<sha256>` (header size = size at
+  open, content hashed on the way, 256 KiB chunks). The entry is written whenever the file could be opened and its first
+  chunk read, even if the content turns out not to match (hash differs, read error or timeout: the entry is padded with
+  zeros to the header size); the consumer must verify each entry's sha256. Why an entry is bad, and every item that
+  could not be read at all (including ones skipped to stay under the 768 MiB upload budget), is listed in the final
+  entry `errors.json` (always present, `[]` when clean). Another pid with the same sha256 is only tried while nothing
+  has been written for that sha256.
 - `--proc` points at another proc tree (tests use `tests/fixtures/proc`); `--clock-ticks` overrides
   `sysconf(_SC_CLK_TCK)` for fixtures.
 
