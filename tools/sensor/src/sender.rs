@@ -1,6 +1,6 @@
 //! Sender thread: drains the outbox oldest-first as numbered reports, retrying each with backoff.
 
-use crate::artifacts::{parse_requests, ArtifactJob};
+use crate::artifacts::{parse_requests, ArtifactJob, RecentJobs};
 use crate::daemon::{clamp_interval, Shared};
 use crate::enroll::host_identity;
 use crate::http::{Client, HttpError};
@@ -108,7 +108,12 @@ fn send_report(client: &Client, credential: &str, seq: u64, body: &[u8]) -> Outc
     }
 }
 
-fn apply_response(raw: &[u8], shared: &Shared, jobs: &SyncSender<ArtifactJob>) {
+fn apply_response(
+    raw: &[u8],
+    shared: &Shared,
+    jobs: &SyncSender<ArtifactJob>,
+    recent: &mut RecentJobs,
+) {
     let resp: ReportResponse = match serde_json::from_slice(raw) {
         Ok(r) => r,
         Err(e) => {
@@ -127,9 +132,13 @@ fn apply_response(raw: &[u8], shared: &Shared, jobs: &SyncSender<ArtifactJob>) {
         }
     }
     for job in parse_requests(&resp.requests) {
+        if !recent.first_time(&job.id) {
+            continue;
+        }
         match jobs.try_send(job) {
             Ok(()) => {}
             Err(TrySendError::Full(job)) => {
+                recent.forget(&job.id);
                 log(&format!("request {} dropped: worker is busy", job.id))
             }
             Err(TrySendError::Disconnected(_)) => log("artifact worker is gone"),
@@ -147,6 +156,7 @@ pub fn run(
     let run_id = uuid_v4();
     let mut seq = 0u64;
     let mut last_report = Instant::now();
+    let mut recent = RecentJobs::new();
     loop {
         let snapshot = shared.pop_until(last_report + shared.interval() * 2);
         seq += 1;
@@ -167,7 +177,7 @@ pub fn run(
         };
         drop(snapshot);
         if let Outcome::Stored(resp) = send_report(&client, &credential, seq, &body) {
-            apply_response(&resp, &shared, &jobs);
+            apply_response(&resp, &shared, &jobs, &mut recent);
         }
         last_report = Instant::now();
     }

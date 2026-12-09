@@ -44,6 +44,46 @@ pub struct ArtifactJob {
     pub items: Vec<ArtifactRequest>,
 }
 
+/// The inspector repeats a pending request in every report response until its upload arrives, so a
+/// long upload would be queued (and sent) again on every report: the ids handed to the worker are
+/// remembered, and a repeat is ignored. Bounded: the oldest ids are forgotten first.
+pub struct RecentJobs {
+    ids: std::collections::VecDeque<String>,
+}
+
+impl RecentJobs {
+    const KEEP: usize = 64;
+
+    pub fn new() -> Self {
+        Self {
+            ids: std::collections::VecDeque::with_capacity(Self::KEEP),
+        }
+    }
+
+    /// True the first time `id` is seen (and remembers it).
+    pub fn first_time(&mut self, id: &str) -> bool {
+        if self.ids.iter().any(|known| known == id) {
+            return false;
+        }
+        if self.ids.len() == Self::KEEP {
+            self.ids.pop_front();
+        }
+        self.ids.push_back(id.to_string());
+        true
+    }
+
+    /// Forgets `id` (its job could not be queued, so a later repeat must be taken).
+    pub fn forget(&mut self, id: &str) {
+        self.ids.retain(|known| known != id);
+    }
+}
+
+impl Default for RecentJobs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn is_uuid(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -296,6 +336,29 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     const STAT: &str = "(x) S 1 0 0 0 0 0 0 0 0 0 1 1 0 0 0 0 1 0 777 0";
+
+    #[test]
+    fn a_repeated_request_is_queued_once_and_old_ids_are_forgotten() {
+        let mut recent = RecentJobs::new();
+        assert!(recent.first_time("a"));
+        assert!(
+            !recent.first_time("a"),
+            "the inspector repeats pending requests in every response"
+        );
+        recent.forget("a");
+        assert!(
+            recent.first_time("a"),
+            "a job that could not be queued is taken again"
+        );
+        for i in 0..RecentJobs::KEEP {
+            assert!(recent.first_time(&format!("id-{i}")));
+        }
+        assert!(
+            recent.first_time("a"),
+            "bounded: the oldest id was forgotten"
+        );
+        assert!(!recent.first_time(&format!("id-{}", RecentJobs::KEEP - 1)));
+    }
 
     fn proc_dir(name: &str) -> PathBuf {
         let dir =
