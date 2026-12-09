@@ -42,8 +42,6 @@ import {
   type ContainerGroup,
   type ContainerGrouping,
   groupContainers,
-  mergedColumn,
-  repeatsPrevious,
 } from '../../lib/container-groups.js';
 
 type ContainerColumns = { owner: boolean; server: boolean; gpu: boolean };
@@ -55,8 +53,6 @@ type RowProps = {
   admin: boolean;
   usage: ContainerLiveUsageIndex;
   columns: ContainerColumns;
-  /** The owner / server cell repeats the row above and stays blank. */
-  blank: 'owner' | 'server' | null;
   onAction: ActionHandler;
 };
 
@@ -71,10 +67,6 @@ type TableProps = {
   onToggle: (key: string) => void;
   onAction: ActionHandler;
 };
-
-function rowBlank(group: ContainerGroup, index: number): 'owner' | 'server' | null {
-  return repeatsPrevious(group, index) ? mergedColumn(group.grouping) : null;
-}
 
 function ContainerTable(props: TableProps) {
   const narrow = useIsNarrow();
@@ -109,14 +101,13 @@ function WideContainerTable({ groups, columns, usage, admin, emptyLabel, isOpen,
         </TableBody>
       ) : groups.map((group, index) => {
         const open = group.grouping === 'none' ? true : isOpen(group.key);
-        const rows = open === false ? null : group.containers.map((container, row) => (
+        const rows = open === false ? null : group.containers.map((container) => (
           <ContainerTableRow
             key={container.id}
             container={container}
             admin={admin}
             usage={usage}
             columns={columns}
-            blank={rowBlank(group, row)}
             onAction={onAction}
           />
         ));
@@ -174,7 +165,7 @@ function ServerName({ container }: { container: ContainerDto }) {
     : <ResourceRef kind="server" id={container.serverId} name={container.serverName} />;
 }
 
-function ContainerTableRow({ container, admin, usage, columns, blank, onAction }: RowProps) {
+function ContainerTableRow({ container, admin, usage, columns, onAction }: RowProps) {
   const pending = useResourceMutationPending(container.id);
   const sample = liveSample(container, usage.byContainer.get(container.id));
   const stale = sample !== undefined && usage.staleServers.has(container.serverId);
@@ -185,11 +176,11 @@ function ContainerTableRow({ container, admin, usage, columns, blank, onAction }
         <p className="mt-0.5 pl-3.5 font-mono text-xs text-muted-foreground">{container.routedIp ?? '等待容器 IP'}</p>
       </TableCell>
       {columns.owner ? (
-        <TableCell>{blank === 'owner' ? null : <OwnerRef container={container} />}</TableCell>
+        <TableCell><OwnerRef container={container} /></TableCell>
       ) : null}
       {columns.server ? (
         <TableCell>
-          {blank === 'server' ? null : <ServerName container={container} />}
+          <ServerName container={container} />
         </TableCell>
       ) : null}
       <TableCell>
@@ -314,7 +305,7 @@ function ContainerStatusBadges({ container }: { container: ContainerDto }) {
 }
 
 /** Phone layout: one stacked card per container, power actions always in reach. */
-function ContainerCard({ container, admin, usage, columns, onAction }: Omit<RowProps, 'blank'>) {
+function ContainerCard({ container, admin, usage, columns, onAction }: RowProps) {
   const pending = useResourceMutationPending(container.id);
   const sample = liveSample(container, usage.byContainer.get(container.id));
   const stale = sample !== undefined && usage.staleServers.has(container.serverId);

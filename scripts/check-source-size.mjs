@@ -29,7 +29,7 @@ const tracked = execFileSync('git', [
   .split('\n')
   .filter(Boolean)
   .filter((f, index, all) => all.indexOf(f) === index && existsSync(join(root, f)))
-  .filter((f) => /^packages\/(backend|frontend|common|agent)\/src\//.test(f))
+  .filter((f) => /^packages\/(backend|frontend|common|agent|inspector)\/src\//.test(f))
   .filter((f) => !GENERATED.some((g) => f.endsWith(g)))
   .filter((f) => !/\.(test|spec|test-helper|pg-test-helper)\.tsx?$/.test(f) && !f.endsWith('.d.ts'));
 

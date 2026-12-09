@@ -34,7 +34,7 @@ describe('access-token lifetime configuration', () => {
 });
 
 describe('proxy token configuration', () => {
-  it.each(['http.proxyToken', 'ssh.proxyToken'])('%s accepts only canonical ASCII tokens', (key) => {
+  it.each(['http.proxyToken', 'ssh.proxyToken', 'inspector.token'])('%s accepts only canonical ASCII tokens', (key) => {
     const field = controlPlaneConfigDefinitions.find((definition) => definition.key === key);
     expect(field?.schema.safeParse('').success).toBe(true);
     expect(field?.schema.safeParse('a'.repeat(32)).success).toBe(true);

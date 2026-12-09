@@ -4,7 +4,7 @@ import { Logger, type LogLevel } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { AGENT_CONTROL_PATH, AGENT_STREAM_PATH } from '@nyabase/common';
+import { AGENT_CONTROL_PATH, AGENT_STREAM_PATH, INSPECTION_CONTROL_PATH } from '@nyabase/common';
 import { AppModule } from './app.module.js';
 import { NyabaseConfigService } from './platform/config/nyabase-config.service.js';
 import {
@@ -17,6 +17,7 @@ import { securityHeaders, trustProxySetting, warnOnUntrustedForwarding } from '.
 import { RuntimeLifecycleService } from './health/runtime-lifecycle.service.js';
 import { ConsoleBridgeGateway } from './containers/console-bridge.gateway.js';
 import { SshProxyGateway } from './ssh/ssh-proxy-gateway.js';
+import { InspectorGateway } from './inspection/inspector-gateway.js';
 import { HttpProxyGateway } from './http-proxy/http-proxy-gateway.js';
 import type { TrustProxy } from './incus/agent-credentials.js';
 import { AgentGateway } from './incus/agent-gateway.js';
@@ -88,6 +89,7 @@ async function bootstrap() {
   app.get(ConsoleBridgeGateway).attachToHttpServer(httpServer);
   app.get(SshProxyGateway).attachToHttpServer(httpServer);
   app.get(HttpProxyGateway).attachToHttpServer(httpServer);
+  app.get(InspectorGateway).attachToHttpServer(httpServer);
   app.get(AgentGateway).attachToHttpServer(httpServer, {
     trustProxy: app.getHttpAdapter().getInstance().get('trust proxy fn') as TrustProxy,
   });
@@ -95,6 +97,7 @@ async function bootstrap() {
     '/ws/console',
     '/ws/ssh-proxy',
     '/ws/http-proxy',
+    INSPECTION_CONTROL_PATH,
     AGENT_CONTROL_PATH,
     AGENT_STREAM_PATH,
   ]);

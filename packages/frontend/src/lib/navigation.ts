@@ -16,6 +16,7 @@ import {
   ListChecks,
   type LucideIcon,
   Network,
+  ScanSearch,
   ScrollText,
   Server,
   Settings,
@@ -75,6 +76,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/servers/usage', icon: ChartColumn, label: '全平台用量', access: ACCESS.adminUsage },
       { to: '/ssh-proxy', icon: Cable, label: 'SSH 代理', access: ACCESS.sshProxy },
       { to: '/http-proxy-ops', icon: Waypoints, label: 'HTTP 代理', access: ACCESS.httpProxyOps },
+      { to: '/inspection', icon: ScanSearch, label: '巡查', access: ACCESS.inspection },
     ],
   },
   {

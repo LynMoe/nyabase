@@ -16,6 +16,17 @@ export const queryKeys = {
       ['audit', pageSize, offset, filter.action ?? null, filter.targetType ?? null] as const,
     detail: (id: string) => ['audit-detail', id] as const,
   },
+  inspection: {
+    all: ['inspection'] as const,
+    overview: ['inspection', 'overview'] as const,
+    stats: (days: number) => ['inspection', 'stats', days] as const,
+    kb: ['inspection', 'kb'] as const,
+    sensors: ['inspection', 'sensors'] as const,
+    findings: (filters: object) => ['inspection', 'findings', filters] as const,
+    finding: (id: string) => ['inspection', 'finding', id] as const,
+    binaries: (filters: object) => ['inspection', 'binaries', filters] as const,
+    binary: (sha256: string) => ['inspection', 'binary', sha256] as const,
+  },
   sshProxy: {
     status: ['ssh-proxy-status'] as const,
     hostKey: ['ssh-proxy-host-key'] as const,

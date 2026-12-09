@@ -1,0 +1,180 @@
+# Content claims (claim: true): a match counts as triage's claim that the binary is this allowed family (source `content`).
+# Each signature reads only the binary's own facts (build info, crates, embedded strings) and needs several independent facts;
+# names, paths and argv never claim. Findings are untouched. kb-check enforces the format; strings are public ones of public software.
+- id: codex-content
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  claim: true
+  description: Rust 二进制，内嵌字符串里至少三项 OpenAI Codex CLI 的特征（ab.chatgpt.com、starlark、OTel 采样器提示、chatgpt.com/backend-api、openai/codex 仓库、rama-socks5 crate 路径）。只读二进制内容。
+  match: >-
+    binary.goBuildInfo == null && binary.rustCrates.size() > 0 && [binary.notableStrings.exists(s, s.contains('ab.chatgpt.com')), binary.notableStrings.exists(s, s.contains('github.com/bazelbuild/starlark')), binary.notableStrings.exists(s, s.contains('otel_traces_sampler is set to')), binary.notableStrings.exists(s, s.contains('chatgpt.com/backend-api')), binary.notableStrings.exists(s, s.contains('github.com/openai/codex')), binary.notableStrings.exists(s, s.contains('rama-socks5'))].filter(x, x).size() >= 3
+  detail: Rust 二进制内嵌 OpenAI Codex CLI 的多项字符串（ab.chatgpt.com、starlark、OTel 采样器提示、backend-api 等）
+  tests:
+    positive:
+      - binary:
+          rustCrates: ['alloc', 'core', 'std']
+          notableStrings:
+            - 'https://ab.chatgpt.com/otlp/v1/metrics'
+            - 'github.com/bazelbuild/starlark'
+            - 'https://github.com/openai/codex/discussions/1'
+      - binary:
+          rustCrates: ['std']
+          notableStrings:
+            - 'chatgpt.com/backend-api/'
+            - 'otel_traces_sampler is set to xray'
+            - 'ab.chatgpt.com'
+    negative:
+      - binary:
+          rustCrates: ['std']
+          notableStrings: ['https://ab.chatgpt.com/otlp/v1/metrics']
+      - binary:
+          rustCrates: []
+          notableStrings: ['ab.chatgpt.com', 'github.com/bazelbuild/starlark', 'github.com/openai/codex']
+      - binary:
+          goBuildInfo:
+            goVersion: go1.24.0
+            path: example.com/proxy
+            mainModule: example.com/proxy
+            deps: []
+            settings: {}
+          rustCrates: ['std']
+          notableStrings: ['ab.chatgpt.com', 'chatgpt.com/backend-api', 'github.com/openai/codex']
+- id: vscode-cli-content
+  version: 1
+  kind: binary
+  family: vscode-server
+  grade: weak
+  claim: true
+  description: Rust 二进制，内嵌字符串里至少四项 VS Code CLI（code-<提交>，远程服务端启动器）的特征：服务端许可证链接、更新服务、fwlink、vscode.dev、GitHub / Microsoft 设备登录、WSL systemd 说明链接。只读二进制内容。
+  match: >-
+    binary.goBuildInfo == null && binary.rustCrates.size() > 0 && [binary.notableStrings.exists(s, s.contains('aka.ms/vscode-server-license')), binary.notableStrings.exists(s, s.contains('update.code.visualstudio.com')), binary.notableStrings.exists(s, s.contains('LinkID=533484#vscode')), binary.notableStrings.exists(s, s.contains('vscode.dev')), binary.notableStrings.exists(s, s.contains('github.com/login/device')), binary.notableStrings.exists(s, s.contains('login.microsoftonline.com')), binary.notableStrings.exists(s, s.contains('devblogs.microsoft.com/commandline/systemd-support'))].filter(x, x).size() >= 4
+  detail: Rust 二进制内嵌 VS Code CLI 的多项字符串（服务端许可证、更新服务、vscode.dev、设备登录）
+  tests:
+    positive:
+      - binary:
+          rustCrates: ['alloc', 'core']
+          notableStrings:
+            - 'https://aka.ms/vscode-server-license'
+            - 'https://update.code.visualstudio.comno'
+            - 'https://go.microsoft.com/fwlink/?LinkID=533484#vscode'
+            - 'https://vscode.dev'
+    negative:
+      - binary:
+          rustCrates: ['std']
+          notableStrings: ['https://vscode.dev', 'https://aka.ms/vscode-server-license', 'github.com/login/device']
+      - binary:
+          rustCrates: []
+          notableStrings: ['https://aka.ms/vscode-server-license', 'update.code.visualstudio.com', 'vscode.dev', 'github.com/login/device']
+- id: claude-code-content
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  claim: true
+  description: Bun 打包的单文件程序，内嵌字符串里至少四项 Claude Code 的特征：随附的 ugrep / RE-flex、bfs（tavianator.com）、Bun 运行时、anthropics 仓库。只读二进制内容。
+  match: >-
+    binary.goBuildInfo == null && [binary.notableStrings.exists(s, s.contains('github.com/Genivia/ugrep')), binary.notableStrings.exists(s, s.contains('tavianator.com')), binary.notableStrings.exists(s, s.contains('github.com/Genivia/RE-flex')), binary.notableStrings.exists(s, s.contains('github.com/oven-sh/bun')), binary.notableStrings.exists(s, s.contains('github.com/anthropics'))].filter(x, x).size() >= 4
+  detail: Bun 单文件程序内嵌 Claude Code 随附的 ugrep / bfs 与 Bun 运行时字符串
+  tests:
+    positive:
+      - binary:
+          rustCrates: []
+          notableStrings:
+            - 'github.com/Genivia/ugrep'
+            - 'tavianator.com'
+            - 'github.com/Genivia/RE-flex'
+            - 'github.com/oven-sh/bun'
+    negative:
+      - binary:
+          notableStrings: ['github.com/Genivia/ugrep', 'tavianator.com', 'github.com/oven-sh/bun']
+      - binary:
+          notableStrings: ['github.com/oven-sh/bun', 'github.com/anthropics', 'api.anthropic.com']
+- id: kimi-code-content
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  claim: true
+  description: 单文件程序，内嵌字符串里至少四项 Kimi Code 的特征：code-rc / platform / telemetry-logs / cdn / www 的 kimi.com 主机名与其脚本里的函数名。只读二进制内容。
+  match: >-
+    binary.goBuildInfo == null && [binary.notableStrings.exists(s, s.contains('code-rc.kimi.com')), binary.notableStrings.exists(s, s.contains('platform.kimi.com')), binary.notableStrings.exists(s, s.contains('telemetry-logs.kimi.com')), binary.notableStrings.exists(s, s.contains('cdn.kimi.com')), binary.notableStrings.exists(s, s.contains('www.kimi.com')), binary.notableStrings.exists(s, s.contains('function parseBoosterWallet(raw)'))].filter(x, x).size() >= 4
+  detail: 单文件程序内嵌多个 Kimi Code 主机名（kimi.com）
+  tests:
+    positive:
+      - binary:
+          rustCrates: []
+          notableStrings:
+            - 'code-rc.kimi.com'
+            - 'platform.kimi.com'
+            - 'telemetry-logs.kimi.com'
+            - 'cdn.kimi.com'
+    negative:
+      - binary:
+          notableStrings: ['www.kimi.com', 'cdn.kimi.com', 'api.anthropic.com']
+      - binary:
+          notableStrings: ['api.kimi.com']
+- id: bytedance-agent-content
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  claim: true
+  description: Rust 二进制，有字节跳动内部 cargo 源（byted）的路径字符串并含至少两个 AI 编程助手常用 crate（qubit-mime、eventsource-stream、moka、git2、lzma-rs、rayon、reqwest），或同时含 qubit-mime、eventsource-stream 与另外至少两个，即 Trae / MarsCode / 豆包 CLI 的 agent 组件。只读二进制内容。
+  match: >-
+    binary.goBuildInfo == null && ((binary.notableStrings.exists(s, s.contains('byted')) && ['qubit-mime' in binary.rustCrates, 'eventsource-stream' in binary.rustCrates, 'moka' in binary.rustCrates, 'git2' in binary.rustCrates, 'lzma-rs' in binary.rustCrates, 'rayon' in binary.rustCrates, 'reqwest' in binary.rustCrates].filter(x, x).size() >= 2) || ('qubit-mime' in binary.rustCrates && 'eventsource-stream' in binary.rustCrates && ['qubit-mime' in binary.rustCrates, 'eventsource-stream' in binary.rustCrates, 'moka' in binary.rustCrates, 'git2' in binary.rustCrates, 'lzma-rs' in binary.rustCrates, 'rayon' in binary.rustCrates, 'reqwest' in binary.rustCrates].filter(x, x).size() >= 4))
+  detail: Rust 二进制含字节跳动内部 cargo 源路径与多个 agent 常用 crate
+  tests:
+    positive:
+      - binary:
+          rustCrates: ['alloc', 'qubit-mime', 'eventsource-stream', 'reqwest']
+          notableStrings:
+            - '/root/.cargo/registry/src/rust.byted.org-0000/h2-0.4/src/proto/streams/recv.rs'
+      - binary:
+          rustCrates: ['qubit-mime', 'eventsource-stream', 'moka', 'git2', 'tokio']
+          notableStrings: []
+    negative:
+      - binary:
+          rustCrates: ['qubit-mime', 'eventsource-stream', 'tokio']
+          notableStrings: []
+      - binary:
+          rustCrates: ['qubit-mime', 'eventsource-stream', 'reqwest']
+          notableStrings: ['/root/.cargo/registry/src/index.crates.io-0000/h2-0.4/src/proto/streams/recv.rs']
+      - binary:
+          rustCrates: ['reqwest']
+          notableStrings: ['rust.byted.org']
+- id: ckg-server-content
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  claim: true
+  description: Go 二进制，构建信息里主包在 ide/ckg/codekg，并且依赖里有字节跳动 IDE 的内部模块（code.byted.org/ide/）与 go-enry，即 Trae 的代码知识图谱服务。只读二进制内容。
+  match: >-
+    binary.goBuildInfo != null && binary.goBuildInfo.path.startsWith('ide/ckg/codekg') && binary.goBuildInfo.deps.exists(d, d.startsWith('code.byted.org/ide/')) && binary.goBuildInfo.deps.exists(d, d.startsWith('github.com/go-enry/go-enry'))
+  detail: Go 主包 {binary.goBuildInfo.path}，依赖含 code.byted.org/ide/ 与 go-enry
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.25.0
+            path: ide/ckg/codekg/cmd/server
+            mainModule: ide/ckg
+            deps: ['code.byted.org/ide/trae-network-client/go-transport', 'github.com/go-enry/go-enry/v2']
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.25.0
+            path: ide/ckg/codekg/cmd/server
+            mainModule: ide/ckg
+            deps: ['github.com/go-enry/go-enry/v2']
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.25.0
+            path: example.com/proxy
+            mainModule: example.com/proxy
+            deps: ['code.byted.org/ide/trae-network-client/go-transport', 'github.com/go-enry/go-enry/v2']
+            settings: {}

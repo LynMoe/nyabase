@@ -1,0 +1,9 @@
+{
+  "containers": [
+    {
+      "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "name": "alice-gpu1",
+      "owner": "alice"
+    }
+  ]
+}

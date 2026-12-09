@@ -22,6 +22,7 @@ const USER_ADMIN_ROUTES = [
   'GET admin/grant-bundles',
   'GET admin/grant-bundles/:param',
   'GET admin/grant-bundles/server-profiles/:param',
+  'GET admin/inspection/*path',
   'GET audit',
   'GET audit/:param',
   'GET server-grants',
@@ -41,6 +42,7 @@ const USER_ADMIN_ROUTES = [
 
 const ADMIN_ROUTES = [
   'DELETE admin/firewall-rules/:param',
+  'DELETE admin/inspection/*path',
   'DELETE admin/ip-pools/:param',
   'DELETE admin/ssh-proxy/lines/:param',
   'DELETE http-proxy/domain-pools/:param',
@@ -82,6 +84,7 @@ const ADMIN_ROUTES = [
   'GET shared-volumes/:param/catalogs',
   'PATCH admin/container-scripts/:param',
   'PATCH admin/firewall-rules/:param',
+  'PATCH admin/inspection/*path',
   'PATCH admin/ip-pools/:param',
   'PATCH admin/ssh-proxy/lines/:param',
   'PATCH admin/system-settings',
@@ -101,6 +104,7 @@ const ADMIN_ROUTES = [
   'POST admin/container-scripts/blobs',
   'POST admin/container-scripts/preview',
   'POST admin/firewall-rules',
+  'POST admin/inspection/*path',
   'POST admin/ip-pools',
   'POST admin/ssh-proxy/disconnect-all',
   'POST admin/ssh-proxy/host-authorities/reset',
@@ -117,6 +121,7 @@ const ADMIN_ROUTES = [
   'POST shared-backends',
   'POST shared-backends/:param/executors/discover',
   'POST shared-backends/:param/mount-preview',
+  'PUT admin/inspection/*path',
   'PUT admin/ssh-proxy/lines/order',
   'PUT images/:param/assignments/:param',
 ];

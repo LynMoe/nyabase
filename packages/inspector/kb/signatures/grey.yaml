@@ -1,0 +1,252 @@
+- id: vscode-tunnel-cmd
+  version: 1
+  kind: process
+  family: vscode-tunnel
+  grade: strong
+  description: "`code tunnel`（含 tunnel service internal-run）。"
+  match: procNames(process).exists(n, n in ['code', 'code-insiders', 'code-tunnel']) && process.argv.exists(a, a == 'tunnel')
+  detail: 进程 {process.comm}（pid {process.pid}）：`code tunnel`（含 tunnel service internal-run）。
+  tests:
+    positive:
+      - process:
+          comm: code
+          argv:
+            - /usr/bin/code
+            - tunnel
+            - --accept-server-license-terms
+          exePath: /usr/bin/code
+    negative:
+      - process:
+          comm: code
+          argv:
+            - /usr/bin/code
+            - --version
+          exePath: /usr/bin/code
+- id: vscode-tunnel-server-path
+  version: 1
+  kind: process
+  family: vscode-tunnel
+  grade: strong
+  description: 可执行文件或命令行在 ~/.vscode/cli/servers/ 下，是 code tunnel 拉起的服务端。
+  match: (process.exePath != null && process.exePath.contains('/.vscode/cli/servers/')) || process.argv.exists(a, a.contains('/.vscode/cli/servers/'))
+  detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行在 ~/.vscode/cli/servers/ 下，是 code tunnel 拉起的服务端。
+  tests:
+    positive:
+      - process:
+          comm: node
+          argv:
+            - node
+            - /root/.vscode/cli/servers/Stable-abc/server/out/server-main.js
+          exePath: /root/.vscode/cli/servers/Stable-abc/server/node
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: vscode-cli-strings
+  version: 1
+  kind: binary
+  family: vscode-tunnel
+  grade: weak
+  description: 可执行文件含 Dev Tunnels 域名字符串；VS Code CLI 二进制都带，只表示它能做隧道。
+  match: binary.notableStrings.exists(s, s.contains('tunnels.api.visualstudio.com') || s.contains('devtunnels.ms'))
+  detail: 可执行文件含 {binary.notableStrings.filter(s, s.contains('devtunnels.ms') || s.contains('tunnels.api.visualstudio.com'))}
+  tests:
+    positive:
+      - binary:
+          notableStrings:
+            - global.rel.tunnels.api.visualstudio.com
+    negative:
+      - binary:
+          notableStrings: []
+- id: syncthing-name
+  version: 1
+  kind: process
+  family: syncthing
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 syncthing（Syncthing 的程序名）。
+  match: procNames(process).exists(n, n in ['syncthing'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Syncthing 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: syncthing
+          argv:
+            - syncthing
+          exePath: /usr/local/bin/syncthing
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/syncthing
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: syncthing-go-main
+  version: 1
+  kind: binary
+  family: syncthing
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/syncthing/syncthing，即该程序就是 Syncthing。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/syncthing/syncthing' || binary.goBuildInfo.path.startsWith('github.com/syncthing/syncthing/') || binary.goBuildInfo.mainModule == 'github.com/syncthing/syncthing' || binary.goBuildInfo.mainModule.startsWith('github.com/syncthing/syncthing/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/syncthing/syncthing/cmd/main
+            mainModule: github.com/syncthing/syncthing
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/syncthing/syncthing
+            mainModule: github.com/syncthing/syncthing
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: rclone-name
+  version: 1
+  kind: process
+  family: rclone
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 rclone（rclone 的程序名）。
+  match: procNames(process).exists(n, n in ['rclone'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 rclone 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: rclone
+          argv:
+            - rclone
+          exePath: /usr/local/bin/rclone
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/rclone
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: rclone-go-main
+  version: 1
+  kind: binary
+  family: rclone
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/rclone/rclone，即该程序就是 rclone。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/rclone/rclone' || binary.goBuildInfo.path.startsWith('github.com/rclone/rclone/') || binary.goBuildInfo.mainModule == 'github.com/rclone/rclone' || binary.goBuildInfo.mainModule.startsWith('github.com/rclone/rclone/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/rclone/rclone/cmd/main
+            mainModule: github.com/rclone/rclone
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/rclone/rclone
+            mainModule: github.com/rclone/rclone
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: baidupcs-name
+  version: 1
+  kind: process
+  family: baidupcs
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 baidupcs-go / baidupcs（百度网盘 BaiduPCS-Go 的程序名）。
+  match: procNames(process).exists(n, n in ['baidupcs-go', 'baidupcs'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 百度网盘 BaiduPCS-Go 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: baidupcs-go
+          argv:
+            - baidupcs-go
+          exePath: /usr/local/bin/baidupcs-go
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/baidupcs
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: baidupcs-go-main
+  version: 1
+  kind: binary
+  family: baidupcs
+  grade: weak
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/qjfoidnh/BaiduPCS-Go，即该程序就是 百度网盘 BaiduPCS-Go。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/qjfoidnh/BaiduPCS-Go' || binary.goBuildInfo.path.startsWith('github.com/qjfoidnh/BaiduPCS-Go/') || binary.goBuildInfo.mainModule == 'github.com/qjfoidnh/BaiduPCS-Go' || binary.goBuildInfo.mainModule.startsWith('github.com/qjfoidnh/BaiduPCS-Go/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/qjfoidnh/BaiduPCS-Go/cmd/main
+            mainModule: github.com/qjfoidnh/BaiduPCS-Go
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/qjfoidnh/BaiduPCS-Go
+            mainModule: github.com/qjfoidnh/BaiduPCS-Go
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}

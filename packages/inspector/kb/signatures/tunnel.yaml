@@ -1,0 +1,790 @@
+- id: frp-name
+  version: 1
+  kind: process
+  family: frp
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 frpc / frps（frp 的程序名）。
+  match: procNames(process).exists(n, n in ['frpc', 'frps'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 frp 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: frpc
+          argv:
+            - frpc
+          exePath: /usr/local/bin/frpc
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/frps
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: frp-name-config
+  version: 1
+  kind: process
+  family: frp
+  grade: strong
+  description: 名为 frpc/frps 的程序带配置文件（.toml/.ini/.yaml/.json）运行。
+  match: procNames(process).exists(n, n in ['frpc', 'frps']) && process.argv.exists(a, a.matches('[.](toml|ini|yaml|yml|json)$'))
+  detail: 进程 {process.comm}（pid {process.pid}）：名为 frpc/frps 的程序带配置文件（.toml/.ini/.yaml/.json）运行。
+  tests:
+    positive:
+      - process:
+          comm: frpc
+          argv:
+            - frpc
+            - -c
+            - /etc/frp/frpc.toml
+          exePath: /usr/local/bin/frpc
+    negative:
+      - process:
+          comm: frpc
+          argv:
+            - frpc
+            - --version
+          exePath: null
+- id: frp-subcommand
+  version: 1
+  kind: process
+  family: frp
+  grade: strong
+  description: frpc 的子命令（frpc tcp/http/stcp --server-addr …）或 -s 服务器地址。
+  match: procNames(process).exists(n, n == 'frpc') && process.argv.exists(a, a == '--server_addr' || a == '--server-addr' || a == '-s' || a == 'tcp' || a == 'http' || a == 'stcp' || a == 'xtcp')
+  detail: 进程 {process.comm}（pid {process.pid}）：frpc 的子命令（frpc tcp/http/stcp --server-addr …）或 -s 服务器地址。
+  tests:
+    positive:
+      - process:
+          comm: frpc
+          argv:
+            - frpc
+            - tcp
+            - --server-addr
+            - x.example.com:7000
+            - -l
+            - "22"
+          exePath: null
+    negative:
+      - process:
+          comm: frpc
+          argv:
+            - frpc
+            - --version
+          exePath: null
+- id: frp-go-main
+  version: 1
+  kind: binary
+  family: frp
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/fatedier/frp，即该程序就是 frp。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/fatedier/frp' || binary.goBuildInfo.path.startsWith('github.com/fatedier/frp/') || binary.goBuildInfo.mainModule == 'github.com/fatedier/frp' || binary.goBuildInfo.mainModule.startsWith('github.com/fatedier/frp/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/fatedier/frp/cmd/main
+            mainModule: github.com/fatedier/frp
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/fatedier/frp
+            mainModule: github.com/fatedier/frp
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: frp-go-dep
+  version: 1
+  kind: binary
+  family: frp
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/fatedier/frp：程序内嵌了 frp 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/fatedier/frp' || d.startsWith('github.com/fatedier/frp/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/fatedier/frp' || d.startsWith('github.com/fatedier/frp/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/fatedier/frp/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: frp-yara-frp
+  version: 1
+  kind: yara
+  family: frp
+  grade: strong
+  description: 可执行文件含 frp 的包路径与协议字段（YARA nb_frp）。
+  match: nb_frp
+  detail: YARA 规则 nb_frp 命中可执行文件 {binary.sha256}
+  tests:
+    positive:
+      - binary:
+          yara:
+            - nb_frp
+    negative:
+      - binary:
+          yara:
+            - other_rule
+      - binary:
+          yara: []
+- id: nps-name
+  version: 1
+  kind: process
+  family: nps
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 npc / nps（nps / npc 的程序名）。
+  match: procNames(process).exists(n, n in ['npc', 'nps'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 nps / npc 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: npc
+          argv:
+            - npc
+          exePath: /usr/local/bin/npc
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/nps
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: nps-npc-args
+  version: 1
+  kind: process
+  family: nps
+  grade: strong
+  description: npc 带 -server= 与 -vkey= 参数连接穿透服务器。
+  match: procNames(process).exists(n, n == 'npc') && process.argv.exists(a, a.startsWith('-server=') || a == '-server') && process.argv.exists(a, a.startsWith('-vkey=') || a == '-vkey')
+  detail: 进程 {process.comm}（pid {process.pid}）：npc 带 -server= 与 -vkey= 参数连接穿透服务器。
+  tests:
+    positive:
+      - process:
+          comm: npc
+          argv:
+            - npc
+            - -server=x.example.com:8024
+            - -vkey=abc
+            - -type=tcp
+          exePath: null
+    negative:
+      - process:
+          comm: npc
+          argv:
+            - npc
+            - status
+          exePath: null
+- id: ngrok-name
+  version: 1
+  kind: process
+  family: ngrok
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 ngrok（ngrok 的程序名）。
+  match: procNames(process).exists(n, n in ['ngrok'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 ngrok 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: ngrok
+          argv:
+            - ngrok
+          exePath: /usr/local/bin/ngrok
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/ngrok
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ngrok-args
+  version: 1
+  kind: process
+  family: ngrok
+  grade: strong
+  description: ngrok 的 http/tcp/tls/start 子命令。
+  match: procNames(process).exists(n, n == 'ngrok') && process.argv.exists(a, a in ['http', 'tcp', 'tls', 'start', 'tunnel'])
+  detail: 进程 {process.comm}（pid {process.pid}）：ngrok 的 http/tcp/tls/start 子命令。
+  tests:
+    positive:
+      - process:
+          comm: ngrok
+          argv:
+            - ngrok
+            - http
+            - "8080"
+          exePath: null
+    negative:
+      - process:
+          comm: ngrok
+          argv:
+            - ngrok
+            - version
+          exePath: null
+- id: ngrok-go-dep
+  version: 1
+  kind: binary
+  family: ngrok
+  grade: strong
+  description: Go 构建信息的依赖里有 golang.ngrok.com/ngrok / github.com/ngrok/ngrok-go：程序内嵌了 ngrok 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'golang.ngrok.com/ngrok' || d.startsWith('golang.ngrok.com/ngrok/') || d == 'github.com/ngrok/ngrok-go' || d.startsWith('github.com/ngrok/ngrok-go/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'golang.ngrok.com/ngrok' || d.startsWith('golang.ngrok.com/ngrok/') || d == 'github.com/ngrok/ngrok-go' || d.startsWith('github.com/ngrok/ngrok-go/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - golang.ngrok.com/ngrok/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: cloudflared-name
+  version: 1
+  kind: process
+  family: cloudflared
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 cloudflared（cloudflared (Cloudflare Tunnel) 的程序名）。
+  match: procNames(process).exists(n, n in ['cloudflared'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 cloudflared (Cloudflare Tunnel) 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: cloudflared
+          argv:
+            - cloudflared
+          exePath: /usr/local/bin/cloudflared
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/cloudflared
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: cloudflared-tunnel
+  version: 1
+  kind: process
+  family: cloudflared
+  grade: strong
+  description: cloudflared 的 tunnel 子命令（run / --url）。
+  match: procNames(process).exists(n, n == 'cloudflared') && process.argv.exists(a, a == 'tunnel' || a == '--url' || a == 'access')
+  detail: 进程 {process.comm}（pid {process.pid}）：cloudflared 的 tunnel 子命令（run / --url）。
+  tests:
+    positive:
+      - process:
+          comm: cloudflared
+          argv:
+            - cloudflared
+            - tunnel
+            - --url
+            - http://localhost:8080
+          exePath: null
+    negative:
+      - process:
+          comm: cloudflared
+          argv:
+            - cloudflared
+            - --version
+          exePath: null
+- id: cloudflared-go-main
+  version: 1
+  kind: binary
+  family: cloudflared
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/cloudflare/cloudflared，即该程序就是 cloudflared (Cloudflare Tunnel)。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/cloudflare/cloudflared' || binary.goBuildInfo.path.startsWith('github.com/cloudflare/cloudflared/') || binary.goBuildInfo.mainModule == 'github.com/cloudflare/cloudflared' || binary.goBuildInfo.mainModule.startsWith('github.com/cloudflare/cloudflared/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/cloudflare/cloudflared/cmd/main
+            mainModule: github.com/cloudflare/cloudflared
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/cloudflare/cloudflared
+            mainModule: github.com/cloudflare/cloudflared
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: cloudflared-strings
+  version: 2
+  kind: binary
+  family: cloudflared
+  grade: strong
+  description: 可执行文件里有 argotunnel.com / trycloudflare.com 这类字符串（cloudflared (Cloudflare Tunnel) 的控制面或协议特征）。*.cfargotunnel.com 是 Cloudflare 的隧道 CNAME 目标，brook 等也会内嵌，不算。
+  match: binary.notableStrings.exists(s, string(s).split('cfargotunnel.com').exists(q, q.contains('argotunnel.com')) || s.contains('trycloudflare.com'))
+  detail: 可执行文件含字符串 {binary.notableStrings.filter(s, string(s).split('cfargotunnel.com').exists(q, q.contains('argotunnel.com')) || s.contains('trycloudflare.com'))}
+  tests:
+    positive:
+      - binary:
+          notableStrings:
+            - https://update.argotunnel.comStarting
+      - binary:
+          notableStrings:
+            - https://x.example/
+            - argotunnel.com/v1
+    negative:
+      - binary:
+          notableStrings:
+            - 'ecision func: %wcert_ocsp_revoked.cfargotunnel.combad key algorithmsignature exp'
+      - binary:
+          notableStrings:
+            - https://example.com/
+      - binary:
+          notableStrings: []
+- id: chisel-name
+  version: 1
+  kind: process
+  family: chisel
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 chisel（chisel 的程序名）。
+  match: procNames(process).exists(n, n in ['chisel'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 chisel 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: chisel
+          argv:
+            - chisel
+          exePath: /usr/local/bin/chisel
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/chisel
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: chisel-args
+  version: 1
+  kind: process
+  family: chisel
+  grade: strong
+  description: chisel server / chisel client 子命令。
+  match: procNames(process).exists(n, n == 'chisel') && process.argv.exists(a, a == 'server' || a == 'client')
+  detail: 进程 {process.comm}（pid {process.pid}）：chisel server / chisel client 子命令。
+  tests:
+    positive:
+      - process:
+          comm: chisel
+          argv:
+            - chisel
+            - client
+            - https://x.example.com
+            - R:2222:localhost:22
+          exePath: null
+    negative:
+      - process:
+          comm: chisel
+          argv:
+            - chisel
+            - --help
+          exePath: null
+- id: chisel-go-main
+  version: 1
+  kind: binary
+  family: chisel
+  grade: definite
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/jpillora/chisel，即该程序就是 chisel。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/jpillora/chisel' || binary.goBuildInfo.path.startsWith('github.com/jpillora/chisel/') || binary.goBuildInfo.mainModule == 'github.com/jpillora/chisel' || binary.goBuildInfo.mainModule.startsWith('github.com/jpillora/chisel/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/jpillora/chisel/cmd/main
+            mainModule: github.com/jpillora/chisel
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/jpillora/chisel
+            mainModule: github.com/jpillora/chisel
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: chisel-go-dep
+  version: 1
+  kind: binary
+  family: chisel
+  grade: strong
+  description: Go 构建信息的依赖里有 github.com/jpillora/chisel：程序内嵌了 chisel 的实现（自带或二次封装）。
+  match: binary.goBuildInfo != null && binary.goBuildInfo.deps.exists(d, d == 'github.com/jpillora/chisel' || d.startsWith('github.com/jpillora/chisel/'))
+  detail: Go 依赖 {binary.goBuildInfo.deps.filter(d, d == 'github.com/jpillora/chisel' || d.startsWith('github.com/jpillora/chisel/'))}（主包 {binary.goBuildInfo.path}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/wrapper
+            mainModule: example.com/wrapper
+            deps:
+              - github.com/spf13/cobra
+              - github.com/jpillora/chisel/sub
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: bore-name
+  version: 1
+  kind: process
+  family: bore
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 bore（bore 的程序名）。
+  match: procNames(process).exists(n, n in ['bore'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 bore 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: bore
+          argv:
+            - bore
+          exePath: /usr/local/bin/bore
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/bore
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: bore-args
+  version: 1
+  kind: process
+  family: bore
+  grade: strong
+  description: bore local <端口> --to <服务器>。
+  match: procNames(process).exists(n, n == 'bore') && process.argv.exists(a, a == 'local') && process.argv.exists(a, a == '--to' || a.startsWith('--to='))
+  detail: 进程 {process.comm}（pid {process.pid}）：bore local <端口> --to <服务器>。
+  tests:
+    positive:
+      - process:
+          comm: bore
+          argv:
+            - bore
+            - local
+            - "22"
+            - --to
+            - bore.pub
+          exePath: null
+    negative:
+      - process:
+          comm: bore
+          argv:
+            - bore
+            - server
+          exePath: null
+- id: bore-rust
+  version: 1
+  kind: binary
+  family: bore
+  grade: strong
+  description: Rust panic/源码路径里出现 crate bore-cli（bore）。
+  match: binary.rustCrates.exists(c, c == 'bore-cli')
+  detail: Rust crate {binary.rustCrates.filter(c, c == 'bore-cli')}
+  tests:
+    positive:
+      - binary:
+          rustCrates:
+            - tokio
+            - bore-cli
+    negative:
+      - binary:
+          rustCrates:
+            - tokio
+            - serde
+      - binary:
+          rustCrates: []
+- id: rathole-name
+  version: 1
+  kind: process
+  family: rathole
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 rathole（rathole 的程序名）。
+  match: procNames(process).exists(n, n in ['rathole'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 rathole 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: rathole
+          argv:
+            - rathole
+          exePath: /usr/local/bin/rathole
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/rathole
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: rathole-config
+  version: 1
+  kind: process
+  family: rathole
+  grade: strong
+  description: rathole 带 toml 配置运行（--client / --server）。
+  match: procNames(process).exists(n, n == 'rathole') && process.argv.exists(a, a.endsWith('.toml'))
+  detail: 进程 {process.comm}（pid {process.pid}）：rathole 带 toml 配置运行（--client / --server）。
+  tests:
+    positive:
+      - process:
+          comm: rathole
+          argv:
+            - rathole
+            - --client
+            - client.toml
+          exePath: null
+    negative:
+      - process:
+          comm: rathole
+          argv:
+            - rathole
+            - --version
+          exePath: null
+- id: rathole-rust
+  version: 1
+  kind: binary
+  family: rathole
+  grade: strong
+  description: Rust panic/源码路径里出现 crate rathole（rathole）。
+  match: binary.rustCrates.exists(c, c == 'rathole')
+  detail: Rust crate {binary.rustCrates.filter(c, c == 'rathole')}
+  tests:
+    positive:
+      - binary:
+          rustCrates:
+            - tokio
+            - rathole
+    negative:
+      - binary:
+          rustCrates:
+            - tokio
+            - serde
+      - binary:
+          rustCrates: []
+- id: localtonet-name
+  version: 1
+  kind: process
+  family: localtonet
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 localtonet（localtonet 的程序名）。
+  match: procNames(process).exists(n, n in ['localtonet'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 localtonet 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: localtonet
+          argv:
+            - localtonet
+          exePath: /usr/local/bin/localtonet
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/localtonet
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: cpolar-name
+  version: 1
+  kind: process
+  family: cpolar
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 cpolar（cpolar 的程序名）。
+  match: procNames(process).exists(n, n in ['cpolar'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 cpolar 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: cpolar
+          argv:
+            - cpolar
+          exePath: /usr/local/bin/cpolar
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/cpolar
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: natapp-name
+  version: 1
+  kind: process
+  family: natapp
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 natapp（natapp 的程序名）。
+  match: procNames(process).exists(n, n in ['natapp'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 natapp 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: natapp
+          argv:
+            - natapp
+          exePath: /usr/local/bin/natapp
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/natapp
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: sakurafrp-name
+  version: 1
+  kind: process
+  family: sakurafrp
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 natfrpc / sakurafrpc（SakuraFrp 的程序名）。
+  match: procNames(process).exists(n, n in ['natfrpc', 'sakurafrpc'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 SakuraFrp 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: natfrpc
+          argv:
+            - natfrpc
+          exePath: /usr/local/bin/natfrpc
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/sakurafrpc
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

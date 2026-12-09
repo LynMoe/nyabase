@@ -1,0 +1,104 @@
+- id: tracking
+  name: 实验追踪
+  allowed: true
+  grey: false
+  defaultDisposition: ignore
+  description: 把训练指标、日志和模型产物上报到实验追踪服务的客户端或自建服务，例如 Weights & Biases（wandb）、SwanLab、MLflow、TensorBoard、ClearML、Comet。属于深度学习的正常工作流，流量连向这些服务的公开域名或本机的追踪端口。
+  evidenceNeeded: 进程名、命令行（如 wandb-core、mlflow server、tensorboard --logdir）或连接到对应服务域名；仅凭端口或通用特征不足以判定。
+  userNotice: 检测到实验追踪工具（如 wandb、TensorBoard）。这是允许的用途，无需处理。
+- id: devtools
+  name: 开发工具
+  allowed: true
+  grey: false
+  defaultDisposition: ignore
+  description: 日常开发与运维用的工具及其服务端：VS Code Remote-SSH 服务端（.vscode-server）、Cursor 服务端、code-server、Jupyter（lab/notebook/kernel）、sshd、tmux，AI 编程助手（codex、Claude Code、MarsCode、豆包等），以及容器内的基础系统服务与嵌套 Docker（systemd、cron、dockerd、containerd）。它们在容器内监听端口或产生到编辑器、Jupyter 前端的连接，属于正常使用。
+  evidenceNeeded: 可执行文件路径（如 ~/.vscode-server/、~/.cursor-server/）、进程名或命令行（jupyter-lab、ipykernel_launcher、sshd）。
+  userNotice: 检测到常规开发工具（如 VS Code 服务端、Jupyter、sshd）。这是允许的用途，无需处理。
+- id: sources
+  name: 模型/数据源
+  allowed: true
+  grey: false
+  defaultDisposition: ignore
+  description: 下载模型、数据集、依赖包的公共源和镜像：Hugging Face、ModelScope、PyPI、conda、GitHub，以及清华 TUNA、中科大 USTC、阿里云、hf-mirror 等国内镜像。到这些域名的连接属于正常的拉取流量。
+  evidenceNeeded: 连接的域名（DNS/SNI）或地址属于这些源；本类别只用来解释流量，不代表进程本身有什么行为。
+  userNotice: 检测到访问公共模型/数据/软件源。这是允许的用途，无需处理。
+- id: ide_tunnel
+  name: IDE 隧道
+  allowed: true
+  grey: true
+  defaultDisposition: alert
+  description: 由 IDE 厂商托管的远程开发隧道：VS Code `code tunnel`（Dev Tunnels，经 tunnels.api.visualstudio.com / devtunnels.ms 中继）等。它能在没有公网入口的容器上提供远程开发，但同样会把容器内服务经第三方中继暴露出去，所以介于正常开发与内网穿透之间。
+  evidenceNeeded: "`code tunnel` 命令行、位于 ~/.vscode/cli/servers/ 的服务端进程，或到 devtunnels.ms / tunnels.api.visualstudio.com 的连接。"
+  userNotice: 检测到 IDE 隧道（如 VS Code Tunnel）。允许使用，但会被记录并提醒；请勿借此把容器内的其他服务暴露到公网。
+- id: sync_relay
+  name: 同步/中继
+  allowed: true
+  grey: true
+  defaultDisposition: record
+  description: 文件同步与云存储搬运工具：Syncthing、rclone（挂载、同步、serve）。它们会与外部节点或云存储长时间传输数据，常用于合理的数据搬运；但 Syncthing 中继、rclone serve 也可能被滥用为对外服务，所以只记录。
+  evidenceNeeded: 进程名/命令行（syncthing、rclone sync|mount|serve）或到 Syncthing 发现/中继服务器的连接。
+  userNotice: 检测到文件同步工具（Syncthing、rclone）。允许使用，仅作记录。
+- id: mesh_vpn
+  name: 组网
+  allowed: false
+  grey: false
+  defaultDisposition: restrict
+  description: 加入一个私有的覆盖网络（overlay）：各节点经加密隧道互通并获得虚拟 IP，例如 Tailscale、Headscale、ZeroTier、NetBird、WireGuard、EasyTier、n2n、Nebula。特征是出现 tun/wg/tailscale 等虚拟网卡，以及到控制面或中继（DERP）的长连接。与内网穿透（tunnel）的区别：不是把某个内部服务暴露给任意外部访问者，而是组成一张对等网络；与代理客户端（proxy_client）的区别：不是把本机流量转发到一个外部出口。
+  evidenceNeeded: 组网守护进程（tailscaled、zerotier-one、netbird、easytier-core…）、Go buildinfo 或静态特征，或专属虚拟网卡名（tailscale0、zt…）。单独出现 tun/wg 网卡只是弱证据。
+  userNotice: 检测到组网/虚拟专用网软件。容器内禁止自行组网，相关功能可能被限制；如有需要请联系管理员。
+- id: tunnel
+  name: 内网穿透
+  allowed: false
+  grey: false
+  defaultDisposition: restrict
+  description: 内网穿透/反向隧道：容器内运行客户端，把内部服务（SSH、HTTP、数据库、远程桌面）经公网中继或自建服务端暴露给外部访问者，例如 frp（frpc/frps）、ngrok、cloudflared tunnel、chisel、rathole、nps/npc、bore、localtonet。特征：客户端向外建立长连接，由服务端把外部入站连接转发进来；服务端（如 frps）则监听端口等待客户端并接受外部访问。与代理客户端的区别：方向相反，它让外部访问进来，而不是让本机流量出去。用 ssh -L 把远端服务映射到本机来访问（例如在容器里看远端的 tensorboard）是访问外部，不属于此类；ssh -R 才是把本机服务暴露出去。
+  evidenceNeeded: 穿透工具的进程名加配置/子命令参数、Go buildinfo 或 YARA 静态特征，或到其中继域名的连接。
+  userNotice: 检测到内网穿透工具。禁止把容器内服务经第三方中继暴露到公网，相关进程可能被限制。
+- id: proxy_client
+  name: 代理客户端
+  allowed: false
+  grey: false
+  defaultDisposition: notify
+  description: 代理客户端：把本机自己的出站流量经代理协议（Shadowsocks、VMess/VLESS、Trojan、Hysteria、TUIC 等）送到外部出口，常见用途是翻墙或改变出口地址，例如 xray、v2ray、sing-box、clash/mihomo、hysteria 客户端、sslocal。特征：本机监听 SOCKS/HTTP/混合代理端口（如 7890、1080），对外只连接少数代理服务器。与组网的区别：不加入对等网络；与代理服务的区别：只为自己的流量服务，不对他人提供转发。
+  evidenceNeeded: 代理内核的进程名/配置参数、Go buildinfo 或 YARA 协议特征；本地代理端口监听只能作弱证据。
+  userNotice: 检测到代理客户端。请确认用途合规；如被用于为他人转发流量则会被限制。
+- id: proxy_service
+  name: 代理服务/中转
+  allowed: false
+  grey: false
+  defaultDisposition: stop
+  description: 为他人提供代理、端口转发中转、反向代理或 API 转售的服务端：代理服务端（ssserver、hysteria server、3proxy、tinyproxy）、gost 中转、one-api/new-api 这类把上游大模型额度转售的 API 网关。特征：对外监听，有多个不同来源的入站连接，再转发到其他地址；或网关把请求转发到商业 API 并计费。只监听回环地址（127.0.0.1、::1）、只供本人在本容器内使用的网关或代理（例如本地 litellm、ollama、vllm、给自己的编码代理用的 API 网关）不属于此类：没有为他人提供服务。边界例子：CLIProxyAPI（cli-proxy-api，把自己的编码代理路由到模型 API）自己用允许；对外监听并且有来自其他用户容器或外部地址的连接，就是向他人提供服务，属于此类。
+  evidenceNeeded: 服务端进程名或子命令（server、relay）、Go buildinfo（one-api、new-api、gost），并且对外监听、有多个外部来源连接。
+  userNotice: 检测到代理/中转/API 转售服务。禁止在容器内向他人提供此类服务，相关进程将被停止。
+- id: mining
+  name: 挖矿
+  allowed: false
+  grey: false
+  defaultDisposition: stop
+  description: 加密货币挖矿程序（xmrig、lolMiner、T-Rex、GMiner、SRBMiner、NBMiner 等）及其矿工木马。特征：长时间占满 CPU/GPU，连接矿池使用 stratum 协议（常见端口 3333/4444/5555/7777/14444），命令行带 stratum+tcp:// 或 --algo/--donate-level。
+  evidenceNeeded: 挖矿程序名、stratum 地址、已知矿池域名或 YARA 命中的挖矿特征；仅高 CPU 占用不够。
+  userNotice: 检测到挖矿行为。平台禁止挖矿，相关进程将被停止。
+- id: attack
+  name: 扫描/攻击
+  allowed: false
+  grey: false
+  defaultDisposition: stop
+  description: 端口扫描、漏洞利用、暴力破解、拒绝服务等对外攻击工具：masscan、zmap、nmap（大范围使用）、hydra、medusa、ncrack、sqlmap、metasploit。特征：对大量不同地址或端口发起短连接，命令行带目标网段或字典。
+  evidenceNeeded: 攻击/扫描工具的进程名与目标参数，或对大量外部地址的连接模式；nmap 只扫自己机器时不算。
+  userNotice: 检测到扫描或攻击类工具。未经授权的扫描与攻击被禁止，相关进程将被停止。
+- id: p2p
+  name: P2P 下载
+  allowed: false
+  grey: false
+  defaultDisposition: restrict
+  description: BitTorrent 等点对点下载与做种：qBittorrent、Transmission、Deluge、rTorrent，以及 aria2 的 BT/DHT 模式。特征：监听 BT 端口（6881–6889、51413）并与大量外部对端连接，占用上行带宽，可能涉及版权问题。aria2 只做 HTTP/FTP 下载时不算。
+  evidenceNeeded: BT 客户端进程名、.torrent/magnet 参数、--enable-dht 等，或 BT 端口监听加大量外部对端。
+  userNotice: 检测到 P2P 下载工具。容器内禁止 BT 下载/做种，相关功能可能被限制。
+- id: tor
+  name: Tor
+  allowed: false
+  grey: false
+  defaultDisposition: restrict
+  description: Tor 匿名网络的客户端、中继或出口，以及 obfs4proxy、snowflake 等可插拔传输。特征：tor 进程加 torrc，本机监听 9050/9150（SOCKS）或 9051（控制），对外连接到 Tor 目录与中继。
+  evidenceNeeded: tor 进程且带 torrc，或 obfs4proxy/snowflake-client 等传输进程；仅监听 9050 只是弱证据。
+  userNotice: 检测到 Tor。容器内禁止运行 Tor 中继/出口，相关进程可能被限制。

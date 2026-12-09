@@ -1,0 +1,126 @@
+- id: mining-miner-names
+  version: 1
+  kind: process
+  family: null
+  category: mining
+  grade: strong
+  description: 进程名是常见矿工程序或矿工木马（ethminer、cpuminer、teamredminer、kdevtmpfsi、kinsing 等）。
+  match: procNames(process).exists(n, n in ['ethminer', 'phoenixminer', 'cpuminer', 'cpuminer-multi', 'minerd', 'bminer', 'teamredminer', 'cgminer', 'bfgminer', 'nanominer', 'kdevtmpfsi', 'kinsing'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 常见矿工程序 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: ethminer
+          argv:
+            - ethminer
+          exePath: /usr/local/bin/ethminer
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/kinsing
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: mining-stratum-argv
+  version: 1
+  kind: process
+  family: null
+  category: mining
+  grade: strong
+  description: 命令行里有 stratum+tcp:// 这类矿池地址，或 --donate-level/--algo 等矿工参数。
+  match: process.argv.exists(a, a.startsWith('stratum+') || a.startsWith('stratum2+') || a.startsWith('--donate-level') || a.startsWith('--coin='))
+  detail: 进程 {process.comm}（pid {process.pid}）命令行含矿池/矿工参数 {process.argv.filter(a, a.startsWith('stratum') || a.startsWith('--donate-level') || a.startsWith('--coin='))}
+  tests:
+    positive:
+      - process:
+          comm: x
+          argv:
+            - ./x
+            - -o
+            - stratum+tcp://pool.example.com:3333
+            - -u
+            - wallet
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: null
+- id: mining-stratum-ports
+  version: 1
+  kind: endpoint
+  family: null
+  category: mining
+  grade: weak
+  description: 连接到公网地址的 3333/4444/5555/7777/14444 等端口，是 stratum 矿池的常用端口（弱线索：这些端口也被别的服务使用）。
+  match: endpoint.protocol == 'tcp' && !endpoint.private && endpoint.port in [3333, 4444, 5555, 7777, 14433, 14444, 3357, 6666, 9999]
+  detail: 连接到 {endpoint.address}:{endpoint.port}（矿池常用端口）
+  tests:
+    positive:
+      - endpoint:
+          address: 203.0.113.9
+          port: 3333
+          protocol: tcp
+      - endpoint:
+          address: 203.0.113.9
+          port: 14444
+          protocol: tcp
+    negative:
+      - endpoint:
+          address: 203.0.113.9
+          port: 443
+      - endpoint:
+          address: 10.0.0.5
+          port: 3333
+          private: true
+      - endpoint:
+          address: 203.0.113.9
+          port: 3333
+          protocol: udp
+- id: mining-yara-stratum
+  version: 1
+  kind: yara
+  family: null
+  category: mining
+  grade: strong
+  description: 可执行文件含 stratum+tcp、mining.subscribe 等挖矿协议字符串（YARA nb_miner_stratum）。
+  match: nb_miner_stratum
+  detail: YARA 规则 nb_miner_stratum 命中可执行文件 {binary.sha256}
+  tests:
+    positive:
+      - binary:
+          yara:
+            - nb_miner_stratum
+    negative:
+      - binary:
+          yara:
+            - other_rule
+      - binary:
+          yara: []
+- id: xmrig-yara-xmrig
+  version: 1
+  kind: yara
+  family: xmrig
+  grade: strong
+  description: 可执行文件含 XMRig 的 donate-level、RandomX、cryptonight 字符串（YARA nb_xmrig）。
+  match: nb_xmrig
+  detail: YARA 规则 nb_xmrig 命中可执行文件 {binary.sha256}
+  tests:
+    positive:
+      - binary:
+          yara:
+            - nb_xmrig
+    negative:
+      - binary:
+          yara:
+            - other_rule
+      - binary:
+          yara: []

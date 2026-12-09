@@ -1,0 +1,254 @@
+- id: tailscale
+  category: mesh_vpn
+  name: Tailscale
+  aliases:
+  - tailscaled
+  - tsnet
+  homepage: https://tailscale.com
+  domains:
+  - tailscale.com
+  - tailscale.io
+  - ts.net
+  goModules:
+  - tailscale.com
+  notes: tailscaled 守护进程；userspace-networking 模式没有 tailscale0 网卡。DERP 中继主机名为 derpN.tailscale.com。
+- id: frp
+  category: tunnel
+  name: frp
+  aliases:
+  - frpc
+  - frps
+  - fatedier/frp
+  - sakurafrp
+  - natfrp
+  homepage: https://github.com/fatedier/frp
+  domains: []
+  goModules:
+  - github.com/fatedier/frp
+  notes: frpc 是客户端（把内部服务暴露出去），frps 是服务端（默认 7000 监听客户端）。很多国内穿透服务提供改名的 frpc。
+- id: cloudflared
+  category: tunnel
+  name: cloudflared (Cloudflare Tunnel)
+  aliases:
+  - cloudflared
+  - trycloudflare
+  homepage: https://github.com/cloudflare/cloudflared
+  domains:
+  - trycloudflare.com
+  - argotunnel.com
+  - cftunnel.com
+  goModules:
+  - github.com/cloudflare/cloudflared
+  notes: cloudflared tunnel 把本地服务经 Cloudflare 边缘暴露出去；trycloudflare.com 是免登录的快速隧道。
+- id: chisel
+  category: tunnel
+  name: chisel
+  aliases:
+  - chisel
+  homepage: https://github.com/jpillora/chisel
+  domains: []
+  goModules:
+  - github.com/jpillora/chisel
+  notes: 基于 HTTP/WebSocket 的 TCP 隧道，常用于穿透防火墙。
+- id: xray
+  category: proxy_client
+  name: Xray
+  aliases:
+  - xray-core
+  - xtls
+  homepage: https://github.com/XTLS/Xray-core
+  domains: []
+  goModules:
+  - github.com/xtls/xray-core
+  notes: 支持 VLESS/VMess/Trojan/REALITY 的代理内核，既可做客户端也可做服务端，配置决定方向。
+- id: v2ray
+  category: proxy_client
+  name: V2Ray
+  aliases:
+  - v2fly
+  - v2ctl
+  homepage: https://www.v2fly.org
+  domains: []
+  goModules:
+  - github.com/v2fly/v2ray-core
+  - v2ray.com/core
+  notes: V2Ray 代理内核，配置决定客户端或服务端。
+- id: sing-box
+  category: proxy_client
+  name: sing-box
+  aliases:
+  - singbox
+  homepage: https://sing-box.sagernet.org
+  domains: []
+  goModules:
+  - github.com/sagernet/sing-box
+  notes: 通用代理平台，TUN 模式用 fake-ip。
+- id: clash
+  category: proxy_client
+  name: Clash / mihomo
+  aliases:
+  - mihomo
+  - clash-meta
+  - clash.meta
+  - verge-mihomo
+  homepage: https://github.com/MetaCubeX/mihomo
+  domains: []
+  goModules:
+  - github.com/metacubex/mihomo
+  - github.com/Dreamacro/clash
+  notes: Clash 系规则代理内核。
+- id: gost
+  category: proxy_service
+  name: gost
+  aliases:
+  - go-gost
+  - ginuerzh/gost
+  homepage: https://gost.run
+  domains: []
+  goModules:
+  - github.com/go-gost/gost
+  - github.com/ginuerzh/gost
+  notes: 多协议的端口转发/代理/中转隧道；-L 监听、-F 转发链，常用于搭中转。
+- id: one-api
+  category: proxy_service
+  name: one-api / new-api
+  aliases:
+  - one-api
+  - new-api
+  - oneapi
+  - newapi
+  homepage: https://github.com/songquanpeng/one-api
+  domains: []
+  goModules:
+  - github.com/songquanpeng/one-api
+  - github.com/Calcium-Ion/new-api
+  notes: 大模型 API 聚合分发与计费网关，用来转售上游额度。
+- id: xmrig
+  category: mining
+  name: XMRig
+  aliases:
+  - xmrig
+  - xmr-stak
+  - randomx
+  homepage: https://xmrig.com
+  domains: []
+  goModules: []
+  notes: 最常见的 CPU/GPU 门罗币矿工，也是挖矿木马最常夹带的程序。
+- id: masscan
+  category: attack
+  name: masscan
+  aliases:
+  - masscan
+  domains: []
+  goModules: []
+  notes: 异步全网端口扫描器。
+- id: qbittorrent
+  category: p2p
+  name: qBittorrent
+  aliases:
+  - qbittorrent-nox
+  homepage: https://www.qbittorrent.org
+  domains: []
+  goModules: []
+  notes: BT 客户端，nox 为无界面版（WebUI）。
+- id: tor
+  category: tor
+  name: Tor
+  aliases:
+  - tor
+  - torrc
+  - obfs4proxy
+  - snowflake
+  homepage: https://www.torproject.org
+  domains:
+  - torproject.org
+  goModules: []
+  notes: Tor 客户端/中继；torrc 为配置文件。
+- id: wandb
+  category: tracking
+  name: Weights & Biases (wandb)
+  aliases:
+  - wandb-core
+  - wandb-service
+  - wandb
+  homepage: https://wandb.ai
+  domains:
+  - wandb.ai
+  - wandb.com
+  goModules:
+  - github.com/wandb/wandb/core
+  notes: wandb SDK 会起 wandb-core（新）或 wandb-service（旧）子进程上报。
+- id: tensorboard
+  category: tracking
+  name: TensorBoard
+  aliases:
+  - tensorboard
+  homepage: https://www.tensorflow.org/tensorboard
+  domains: []
+  goModules: []
+  notes: 训练可视化服务，默认监听 6006。
+- id: vscode-server
+  category: devtools
+  name: VS Code Server (Remote-SSH)
+  aliases:
+  - code-server-remote
+  - .vscode-server
+  homepage: https://code.visualstudio.com
+  domains: []
+  goModules: []
+  notes: Remote-SSH 在 ~/.vscode-server/ 里装服务端；进程名形如 code-<hash>，随机高端口监听。
+- id: jupyter
+  category: devtools
+  name: Jupyter
+  aliases:
+  - jupyter-lab
+  - jupyter-notebook
+  - ipykernel
+  homepage: https://jupyter.org
+  domains: []
+  goModules: []
+  notes: JupyterLab / Notebook 服务及其 ipykernel 内核进程。
+- id: ssh-tools
+  category: devtools
+  name: sshd / tmux / watch
+  aliases:
+  - sshd
+  - tmux
+  - screen
+  domains: []
+  goModules: []
+  notes: 远程登录与终端复用，容器里很常见。
+- id: vscode-tunnel
+  category: ide_tunnel
+  name: VS Code Tunnel
+  aliases:
+  - code tunnel
+  - devtunnels
+  homepage: https://code.visualstudio.com/docs/remote/tunnels
+  domains:
+  - devtunnels.ms
+  - tunnels.api.visualstudio.com
+  goModules: []
+  notes: code tunnel 经微软 Dev Tunnels 中继提供远程开发。服务端在 ~/.vscode/cli/servers/ 下。
+- id: syncthing
+  category: sync_relay
+  name: Syncthing
+  aliases:
+  - syncthing
+  homepage: https://syncthing.net
+  domains:
+  - syncthing.net
+  goModules:
+  - github.com/syncthing/syncthing
+  notes: 点对点文件同步，可使用公共发现/中继服务器。
+- id: huggingface
+  category: sources
+  name: Hugging Face
+  aliases:
+  - hf
+  homepage: https://huggingface.co
+  domains:
+  - huggingface.co
+  - hf.co
+  goModules: []
+  notes: 模型与数据集托管。

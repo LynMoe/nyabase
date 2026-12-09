@@ -5,7 +5,6 @@ import {
   groupContainers,
   NO_OWNER_GROUP_KEY,
   parseContainerListSearch,
-  repeatsPrevious,
   serializeCollapsed,
   summarizeContainerGroup,
 } from './container-groups.js';
@@ -35,20 +34,17 @@ describe('container grouping', () => {
     const groups = groupContainers(rows, 'server');
     expect(groups.map((group) => group.key)).toEqual(['s1', 's2']);
     expect(names(groups[0]!)).toEqual(['a-dev', 'y-dev', 'z-dev']);
-    expect([0, 1, 2].map((index) => repeatsPrevious(groups[0]!, index))).toEqual([false, false, true]);
   });
 
   it('orders owners by username, the ownerless last, one server run per owner', () => {
     const groups = groupContainers(rows, 'owner');
     expect(groups.map((group) => group.key)).toEqual(['u1', 'u2', NO_OWNER_GROUP_KEY]);
     expect(names(groups[1]!)).toEqual(['y-dev', 'z-dev', 'b-train']);
-    expect([0, 1, 2].map((index) => repeatsPrevious(groups[1]!, index))).toEqual([false, true, false]);
   });
 
-  it('keeps the flat list as given and never blanks a cell in it', () => {
+  it('keeps the flat list as given', () => {
     const [flat] = groupContainers(rows, 'none');
     expect(names(flat!)).toEqual(rows.map((row) => row.name));
-    expect(repeatsPrevious(flat!, 1)).toBe(false);
   });
 
   it('counts distinct cards per server, since cards are shared between containers', () => {

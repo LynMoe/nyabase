@@ -1,0 +1,115 @@
+- id: tor-name
+  version: 1
+  kind: process
+  family: tor
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 tor（Tor 的程序名）。
+  match: procNames(process).exists(n, n in ['tor'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Tor 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: tor
+          argv:
+            - tor
+          exePath: /usr/local/bin/tor
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/tor
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tor-torrc
+  version: 1
+  kind: process
+  family: tor
+  grade: strong
+  description: tor 带 torrc 配置文件运行。
+  match: procNames(process).exists(n, n == 'tor') && process.argv.exists(a, a.endsWith('torrc') || a == '--runasdaemon')
+  detail: 进程 {process.comm}（pid {process.pid}）：tor 带 torrc 配置文件运行。
+  tests:
+    positive:
+      - process:
+          comm: tor
+          argv:
+            - tor
+            - -f
+            - /etc/tor/torrc
+          exePath: null
+    negative:
+      - process:
+          comm: tor
+          argv:
+            - tor
+            - --version
+          exePath: null
+- id: tor-name-transports
+  version: 1
+  kind: process
+  family: tor
+  grade: strong
+  description: Tor 可插拔传输程序。
+  match: procNames(process).exists(n, n in ['obfs4proxy', 'snowflake-client', 'meek-client', 'lyrebird'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Tor 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: obfs4proxy
+          argv:
+            - obfs4proxy
+          exePath: /usr/local/bin/obfs4proxy
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/lyrebird
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tor-socks-listen
+  version: 1
+  kind: process
+  family: tor
+  grade: weak
+  description: 进程监听 9050/9150，是 Tor SOCKS 端口（弱线索）。
+  match: process.listening.exists(l, l.port in [9050, 9150])
+  detail: 进程 {process.comm}（pid {process.pid}）监听 {process.listening.filter(l, l.port in [9050, 9150]).map(l, l.protocol + '/' + string(l.port))}
+  tests:
+    positive:
+      - process:
+          comm: server
+          argv:
+            - server
+          exePath: null
+          listening:
+            - protocol: tcp
+              address: 0.0.0.0
+              port: 9050
+    negative:
+      - process:
+          comm: server
+          argv:
+            - server
+          exePath: null
+          listening:
+            - protocol: tcp
+              address: 0.0.0.0
+              port: 8080
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

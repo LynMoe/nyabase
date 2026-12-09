@@ -8,6 +8,8 @@ E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$E2E_DIR/../.." && pwd)"
 # shellcheck source=lib/common.sh
 source "$E2E_DIR/lib/common.sh"
+# shellcheck source=lib/inspection.sh
+source "$E2E_DIR/lib/inspection.sh"
 # shellcheck source=lib/up.sh
 source "$E2E_DIR/lib/up.sh"
 # shellcheck source=lib/down.sh

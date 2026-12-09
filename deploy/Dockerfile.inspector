@@ -1,0 +1,57 @@
+# The container inspector (packages/inspector, `inspector serve`). Optional: Compose starts it only
+# with the `inspection` profile (see OPERATIONS.md, 容器巡查).
+#
+# It runs the sandboxed analyzer image (tools/analyzer) through the host's Docker daemon, so the
+# runner carries a static docker CLI and Compose mounts the daemon socket into it.
+
+# ─────────────────────────────────────────────────────────────────
+# Stage 1 – builder
+# ─────────────────────────────────────────────────────────────────
+FROM node:22-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS builder
+WORKDIR /app
+
+RUN npm install -g pnpm@12.15.0 --no-update-notifier
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/common/package.json    packages/common/
+COPY packages/inspector/package.json packages/inspector/
+RUN pnpm install --frozen-lockfile --filter @nyabase/inspector...
+
+COPY tsconfig.base.json ./
+COPY packages/common    packages/common
+COPY packages/inspector packages/inspector
+# `tsc -b` builds @nyabase/common (project reference) first.
+RUN pnpm --filter @nyabase/inspector build
+
+# Production node_modules plus the package's own kb/ and migrations/ (dist/ is git-ignored, so it
+# is overlaid below, as in Dockerfile.backend).
+RUN pnpm --filter @nyabase/inspector deploy --legacy --prod /deploy
+
+# ─────────────────────────────────────────────────────────────────
+# Stage 2 – runner
+# ─────────────────────────────────────────────────────────────────
+FROM docker:29-cli@sha256:f65e9c50deb9606383e317aabf6ea5336a5e81721ff038de7ec988b998a6336c AS docker-cli
+
+FROM node:22-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS runner
+WORKDIR /app
+ARG NYABASE_VERSION=unknown
+LABEL org.opencontainers.image.title="nyabase-inspector" \
+      org.opencontainers.image.version="${NYABASE_VERSION}"
+
+RUN groupadd --gid 10002 inspector \
+    && useradd --uid 10002 --gid 10002 --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin inspector
+
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --chown=10002:10002 --from=builder /deploy .
+COPY --chown=10002:10002 --from=builder /app/packages/inspector/dist ./dist
+COPY --chown=10002:10002 --from=builder /app/packages/common/dist    ./node_modules/@nyabase/common/dist
+
+ENV NODE_ENV=production
+# Inside the container; Compose publishes the port on the host's loopback only.
+ENV INSPECTOR_LISTEN_ADDRESS=0.0.0.0
+EXPOSE 8480
+
+USER 10002:10002
+ENTRYPOINT ["node", "dist/cli.js"]
+CMD ["serve", "--config", "/etc/nyabase/inspector.yaml"]

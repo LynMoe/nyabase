@@ -1,0 +1,413 @@
+{
+  "version": 1,
+  "takenAt": "2026-12-08T00:00:00Z",
+  "host": {
+    "hostname": "lab-1",
+    "bootId": "b",
+    "kernel": "6.12",
+    "sensorVersion": "test",
+    "clockTicks": 100
+  },
+  "processes": [
+    {
+      "pid": 100,
+      "ppid": 1,
+      "startTicks": "1100",
+      "uid": 1000000,
+      "comm": "systemd",
+      "argv": [
+        "/sbin/init"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/lib/systemd/systemd",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-aaaaaaaabbbbccccddddeeeeeeeeeeee/system.slice/x.service",
+      "netns": "5001",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 110,
+      "ppid": 100,
+      "startTicks": "1110",
+      "uid": 1000000,
+      "comm": "sshd",
+      "argv": [
+        "sshd: root@pts/0"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/sbin/sshd",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-aaaaaaaabbbbccccddddeeeeeeeeeeee/system.slice/x.service",
+      "netns": "5001",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 120,
+      "ppid": 100,
+      "startTicks": "1120",
+      "uid": 1000000,
+      "comm": "tailscaled",
+      "argv": [
+        "/usr/sbin/tailscaled",
+        "--state=/var/lib/tailscale/tailscaled.state"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/sbin/tailscaled",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-aaaaaaaabbbbccccddddeeeeeeeeeeee/system.slice/x.service",
+      "netns": "5001",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 130,
+      "ppid": 110,
+      "startTicks": "1130",
+      "uid": 1000000,
+      "comm": "python3",
+      "argv": [
+        "python3",
+        "train.py"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/bin/python3.11",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-aaaaaaaabbbbccccddddeeeeeeeeeeee/system.slice/x.service",
+      "netns": "5001",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 140,
+      "ppid": 100,
+      "startTicks": "1140",
+      "uid": 1000000,
+      "comm": "mystery",
+      "argv": [
+        "/tmp/mystery",
+        "--serve"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/tmp/mystery",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-aaaaaaaabbbbccccddddeeeeeeeeeeee/system.slice/x.service",
+      "netns": "5001",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 200,
+      "ppid": 1,
+      "startTicks": "1200",
+      "uid": 1000000,
+      "comm": "xmrig",
+      "argv": [
+        "./xmrig",
+        "-o",
+        "stratum+tcp://pool.example.com:3333"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/root/xmrig",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-11111111222233334444555555555555/system.slice/x.service",
+      "netns": "5002",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 210,
+      "ppid": 1,
+      "startTicks": "1210",
+      "uid": 1000000,
+      "comm": "frpc",
+      "argv": [
+        "frpc",
+        "-c",
+        "/etc/frp/frpc.toml"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/local/bin/frpc",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-11111111222233334444555555555555/system.slice/x.service",
+      "netns": "5002",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    },
+    {
+      "pid": 300,
+      "ppid": 1,
+      "startTicks": "1300",
+      "uid": 1000000,
+      "comm": "cron",
+      "argv": [
+        "cron"
+      ],
+      "argvTruncated": false,
+      "exe": {
+        "path": "/usr/sbin/cron",
+        "dev": "1",
+        "ino": "2",
+        "size": 1000,
+        "mtimeSec": 1,
+        "deleted": false,
+        "memfd": false,
+        "sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+        "error": null
+      },
+      "cgroup": "/lxc.payload.nyc-ffffffffffffffffffffffffffffffff/system.slice/x.service",
+      "netns": "5003",
+      "mntns": "4026532000",
+      "state": "S",
+      "threads": 1,
+      "utimeTicks": 100,
+      "stimeTicks": 50,
+      "rssBytes": 1048576,
+      "libraries": []
+    }
+  ],
+  "netns": [
+    {
+      "inode": "5001",
+      "interfaces": [
+        {
+          "name": "lo",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        },
+        {
+          "name": "eth0",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        },
+        {
+          "name": "docker0",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        },
+        {
+          "name": "tailscale0",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        }
+      ],
+      "sockets": [
+        {
+          "protocol": "udp",
+          "localAddress": "0.0.0.0",
+          "localPort": 41641,
+          "remoteAddress": "0.0.0.0",
+          "remotePort": 0,
+          "state": "UNCONN",
+          "inode": "291487",
+          "pids": [
+            120
+          ]
+        },
+        {
+          "protocol": "tcp",
+          "localAddress": "0.0.0.0",
+          "localPort": 22,
+          "remoteAddress": "0.0.0.0",
+          "remotePort": 0,
+          "state": "LISTEN",
+          "inode": "154",
+          "pids": [
+            110
+          ]
+        },
+        {
+          "protocol": "tcp",
+          "localAddress": "0.0.0.0",
+          "localPort": 22,
+          "remoteAddress": "203.0.113.50",
+          "remotePort": 50000,
+          "state": "ESTABLISHED",
+          "inode": "50154",
+          "pids": [
+            110
+          ]
+        },
+        {
+          "protocol": "tcp",
+          "localAddress": "0.0.0.0",
+          "localPort": 44000,
+          "remoteAddress": "198.18.0.7",
+          "remotePort": 443,
+          "state": "ESTABLISHED",
+          "inode": "308443",
+          "pids": [
+            130
+          ]
+        }
+      ]
+    },
+    {
+      "inode": "5002",
+      "interfaces": [
+        {
+          "name": "lo",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        },
+        {
+          "name": "eth0",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        }
+      ],
+      "sockets": [
+        {
+          "protocol": "tcp",
+          "localAddress": "0.0.0.0",
+          "localPort": 40000,
+          "remoteAddress": "203.0.113.9",
+          "remotePort": 3333,
+          "state": "ESTABLISHED",
+          "inode": "283333",
+          "pids": [
+            200
+          ]
+        },
+        {
+          "protocol": "tcp",
+          "localAddress": "0.0.0.0",
+          "localPort": 40001,
+          "remoteAddress": "203.0.113.10",
+          "remotePort": 7000,
+          "state": "ESTABLISHED",
+          "inode": "287007",
+          "pids": [
+            210
+          ]
+        }
+      ]
+    },
+    {
+      "inode": "5003",
+      "interfaces": [
+        {
+          "name": "lo",
+          "rxBytes": 10,
+          "txBytes": 10,
+          "rxPackets": 1,
+          "txPackets": 1
+        }
+      ],
+      "sockets": []
+    }
+  ],
+  "truncated": [],
+  "errors": []
+}

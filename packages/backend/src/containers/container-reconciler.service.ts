@@ -422,6 +422,7 @@ export class ContainerReconciler implements ManagedReconciler, OnModuleInit {
     }
     await verifyAbsent(client, expectedName);
     await this.store.releaseContainerState(row);
+    this.proxySnapshots.invalidate('container_deleted', ['inspection']);
     return { outcome: 'succeeded', observedRevision: row.revision };
   }
 

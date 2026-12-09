@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-export type ProxySnapshotChannel = 'http' | 'ssh';
+export type ProxySnapshotChannel = 'http' | 'ssh' | 'inspection';
 type SnapshotListener = (reason: string) => Promise<void>;
 
 /**
@@ -50,8 +50,9 @@ export class ProxySnapshotNotifierService {
    * later failures are safe because snapshots have absolute leases and
    * destructive address reuse has a durable drain gate.
    */
-  invalidate(reason: string): void {
+  invalidate(reason: string, channels?: readonly ProxySnapshotChannel[]): void {
     for (const [channel, listener] of this.listeners) {
+      if (channels && !channels.includes(channel)) continue;
       void listener(reason).catch((error: unknown) => {
         this.logger.warn(
           `${channel} proxy snapshot invalidation failed after commit (${reason}): ${this.errorMessage(error)}`,

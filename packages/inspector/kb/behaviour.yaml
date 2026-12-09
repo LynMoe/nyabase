@@ -1,0 +1,44 @@
+# Behaviour profiles for triage (src/pipeline/triage.ts): what a program of a kind is expected to do on the network.
+# Behaviour outside the profile of what the program claims to be is a red flag and sends the group to a person (per workload).
+# Findings are untouched by this file. Names never open ports: a claim made only by a name or path signature (kb) keeps the
+# default `outboundPorts` and `inbound` of the group kind and only borrows `listen` and `maxPeers`.
+#
+#   listen:        loopback | any      listening on a non-loopback address is a flag under `loopback`
+#   inbound:       none | own | any    who may connect to its listening ports (own = own / shared containers, platform, internal networks)
+#   outboundPorts: [ports] | any       ports of outbound connections to external peers (UDP 53 is always fine)
+#   maxPeers:      N                   more distinct external peer addresses than this is a flag
+#
+# Profile choice: claim family, then claim category, then the default (identity = image / human verdict binaries,
+# interpreter = script groups, native = everything else).
+# Calibrated on production data (2026-12-09, 7 hosts): codex, doubao, trae ckg_server, claude and VS Code's node only connect
+# out to 443 with at most 8 peers and listen on loopback; python scripts listen on 0.0.0.0 (vLLM, torch.distributed) and take
+# connections from other containers of the same owner (multi-node jobs).
+defaults:
+  native: { listen: loopback, inbound: own, outboundPorts: [80, 443], maxPeers: 32 }
+  interpreter: { listen: any, inbound: own, outboundPorts: [80, 443], maxPeers: 64 }
+  identity: { listen: any, inbound: own, outboundPorts: any, maxPeers: 64 }
+
+categories:
+  # IDE servers, AI coding agents: out to their vendors' APIs on 443, local services on loopback.
+  devtools: { listen: loopback, inbound: own, outboundPorts: [80, 443], maxPeers: 32 }
+  # tensorboard / mlflow servers listen for the user's browser; clients report to a tracking server (443, or 5000 / 8080 inside the site).
+  tracking: { listen: any, inbound: own, outboundPorts: [80, 443, 5000, 8080], maxPeers: 32 }
+  # Downloads from model / package sources and mirrors: many CDN peers, git over ssh.
+  sources: { listen: loopback, inbound: own, outboundPorts: [22, 80, 443], maxPeers: 64 }
+  # Syncthing / rclone: peers anywhere, any port, and they accept connections from anywhere (a grey category: recorded anyway).
+  sync_relay: { listen: any, inbound: any, outboundPorts: any, maxPeers: 64 }
+  # code tunnel: outbound to the vendor relay on 443 only.
+  ide_tunnel: { listen: loopback, inbound: own, outboundPorts: [80, 443], maxPeers: 16 }
+
+families:
+  # Own use only (it routes the user's coding agents to model APIs): listening outside loopback is allowed so the user's own
+  # containers can reach it; connections from other users' containers or from outside are flagged (proxy_service territory).
+  cli-proxy-api: { listen: any, inbound: own, outboundPorts: [80, 443], maxPeers: 32 }
+  # ssh clients and tmux: ssh goes to any port (22, 2222, jump hosts), but nothing listens outside loopback.
+  ssh-tools: { listen: loopback, inbound: own, outboundPorts: any, maxPeers: 32 }
+  # Browser-facing servers (reached through the platform's HTTP proxy or from the user's other containers).
+  jupyter: { listen: any, inbound: own, outboundPorts: [80, 443], maxPeers: 32 }
+  code-server: { listen: any, inbound: own, outboundPorts: [80, 443], maxPeers: 32 }
+  # Base system daemons (the container's systemd and friends): socket activation (ssh.socket on 0.0.0.0:22), networkd DHCP,
+  # resolved and nested Docker talk on any port, so the native defaults would flag normal system behaviour.
+  base-system: { listen: any, inbound: own, outboundPorts: any, maxPeers: 64 }

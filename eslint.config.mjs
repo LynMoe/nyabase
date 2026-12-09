@@ -29,7 +29,7 @@ export default [
     // These compile to CommonJS: tsc rewrites a reference to an exported binding of the
     // same file as `exports.NAME`, so a local named `exports` turns it into `undefined` in
     // dist while vitest (ESM) still passes. `require` breaks emitted dynamic imports the same way.
-    files: ['packages/{backend,common,agent}/src/**/*.ts'],
+    files: ['packages/{backend,common,agent,inspector}/src/**/*.ts'],
     rules: {
       'no-restricted-syntax': ['error', {
         selector: [

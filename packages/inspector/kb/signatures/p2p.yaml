@@ -1,0 +1,137 @@
+- id: qbittorrent-name
+  version: 1
+  kind: process
+  family: qbittorrent
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 qbittorrent-nox / qbittorrent（qBittorrent 的程序名）。
+  match: procNames(process).exists(n, n in ['qbittorrent-nox', 'qbittorrent'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 qBittorrent 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: qbittorrent-nox
+          argv:
+            - qbittorrent-nox
+          exePath: /usr/local/bin/qbittorrent-nox
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/qbittorrent
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: transmission-name
+  version: 1
+  kind: process
+  family: transmission
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 transmission-daemon / transmission-gtk / transmission-cli / transmission-remote（Transmission 的程序名）。
+  match: procNames(process).exists(n, n in ['transmission-daemon', 'transmission-gtk', 'transmission-cli', 'transmission-remote'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Transmission 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: transmission-daemon
+          argv:
+            - transmission-daemon
+          exePath: /usr/local/bin/transmission-daemon
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/transmission-remote
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: aria2-name
+  version: 1
+  kind: process
+  family: aria2
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 aria2c（aria2 的程序名）。
+  match: procNames(process).exists(n, n in ['aria2c'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 aria2 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: aria2c
+          argv:
+            - aria2c
+          exePath: /usr/local/bin/aria2c
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/aria2c
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: aria2-bt-args
+  version: 1
+  kind: process
+  family: aria2
+  grade: strong
+  description: "aria2c 带 .torrent、magnet: 链接或 --enable-dht/--bt-* 参数，即 BT 下载。"
+  match: procNames(process).exists(n, n in ['aria2c', 'aria2']) && process.argv.exists(a, a.endsWith('.torrent') || a.startsWith('magnet:') || a == '--enable-dht' || a == '--enable-dht6' || a.startsWith('--bt-') || a.startsWith('--seed-'))
+  detail: "进程 {process.comm}（pid {process.pid}）：aria2c 带 .torrent、magnet: 链接或 --enable-dht/--bt-* 参数，即 BT 下载。"
+  tests:
+    positive:
+      - process:
+          comm: aria2c
+          argv:
+            - aria2c
+            - --enable-dht=true
+            - magnet:?xt=urn:btih:abc
+          exePath: null
+    negative:
+      - process:
+          comm: aria2c
+          argv:
+            - aria2c
+            - -x16
+            - https://example.com/a.tar
+          exePath: null
+- id: bittorrent-other-name
+  version: 1
+  kind: process
+  family: bittorrent-other
+  grade: strong
+  description: 进程名、可执行文件名或 argv[0] 是 deluged / deluge-web / rtorrent / ctorrent / webtorrent / webtorrent-hybrid（其他 BT 客户端 的程序名）。
+  match: procNames(process).exists(n, n in ['deluged', 'deluge-web', 'rtorrent', 'ctorrent', 'webtorrent', 'webtorrent-hybrid'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 其他 BT 客户端 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: deluged
+          argv:
+            - deluged
+          exePath: /usr/local/bin/deluged
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/webtorrent-hybrid
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

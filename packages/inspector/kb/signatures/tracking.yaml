@@ -1,0 +1,210 @@
+- id: wandb-name
+  version: 1
+  kind: process
+  family: wandb
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 wandb-core / wandb-service（Weights & Biases (wandb) 的程序名）。
+  match: procNames(process).exists(n, n in ['wandb-core', 'wandb-service'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 Weights & Biases (wandb) 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: wandb-core
+          argv:
+            - wandb-core
+          exePath: /usr/local/bin/wandb-core
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/wandb-service
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: wandb-argv
+  version: 1
+  kind: process
+  family: wandb
+  grade: weak
+  description: 命令行里有 wandb 命令或 python -m wandb。
+  match: process.argv.exists(a, a == 'wandb' || a.endsWith('/wandb'))
+  detail: 进程 {process.comm}（pid {process.pid}）：命令行里有 wandb 命令或 python -m wandb。
+  tests:
+    positive:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - -m
+            - wandb
+            - service
+          exePath: /usr/bin/python3
+      - process:
+          comm: wandb
+          argv:
+            - /usr/local/bin/wandb
+            - sync
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: wandb-go-main
+  version: 1
+  kind: binary
+  family: wandb
+  grade: weak
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/wandb/wandb/core，即该程序就是 Weights & Biases (wandb)。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'github.com/wandb/wandb/core' || binary.goBuildInfo.path.startsWith('github.com/wandb/wandb/core/') || binary.goBuildInfo.mainModule == 'github.com/wandb/wandb/core' || binary.goBuildInfo.mainModule.startsWith('github.com/wandb/wandb/core/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/wandb/wandb/core/cmd/main
+            mainModule: github.com/wandb/wandb/core
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: github.com/wandb/wandb/core
+            mainModule: github.com/wandb/wandb/core
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: swanlab-argv
+  version: 1
+  kind: process
+  family: swanlab
+  grade: weak
+  description: 命令行里有 swanlab 命令/模块。
+  match: process.argv.exists(a, a.matches('(^|/)swanlab([.]|$)'))
+  detail: 进程 {process.comm}（pid {process.pid}）：命令行里有 swanlab 命令/模块。
+  tests:
+    positive:
+      - process:
+          comm: swanlab
+          argv:
+            - /usr/local/bin/swanlab
+            - watch
+            - ./logs
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: mlflow-argv
+  version: 1
+  kind: process
+  family: mlflow
+  grade: weak
+  description: 命令行里有 mlflow 命令/模块（mlflow server、mlflow.server:app）。
+  match: process.argv.exists(a, a.matches('(^|/)mlflow([.]|$)'))
+  detail: 进程 {process.comm}（pid {process.pid}）：命令行里有 mlflow 命令/模块（mlflow server、mlflow.server:app）。
+  tests:
+    positive:
+      - process:
+          comm: mlflow
+          argv:
+            - /usr/local/bin/mlflow
+            - server
+            - --port
+            - "5000"
+          exePath: null
+      - process:
+          comm: gunicorn
+          argv:
+            - gunicorn
+            - mlflow.server:app
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tensorboard-argv
+  version: 1
+  kind: process
+  family: tensorboard
+  grade: weak
+  description: 进程名或命令行里有 tensorboard。
+  match: procNames(process).exists(n, n == 'tensorboard') || process.argv.exists(a, a.matches('(^|/)tensorboard([.]|$)'))
+  detail: 进程 {process.comm}（pid {process.pid}）：进程名或命令行里有 tensorboard。
+  tests:
+    positive:
+      - process:
+          comm: tensorboard
+          argv:
+            - /usr/local/bin/tensorboard
+            - --logdir
+            - runs
+          exePath: null
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - -m
+            - tensorboard.main
+            - --logdir=runs
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: clearml-name
+  version: 1
+  kind: process
+  family: clearml
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 clearml-agent / clearml-task / clearml-serving（ClearML 的程序名）。
+  match: procNames(process).exists(n, n in ['clearml-agent', 'clearml-task', 'clearml-serving'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 ClearML 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: clearml-agent
+          argv:
+            - clearml-agent
+          exePath: /usr/local/bin/clearml-agent
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/clearml-serving
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3

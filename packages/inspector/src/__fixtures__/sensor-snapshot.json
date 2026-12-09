@@ -1,0 +1,227 @@
+{
+    "version": 1,
+    "takenAt": "2026-12-08T13:11:11.363Z",
+    "host": {
+        "hostname": "gpu-host-1",
+        "bootId": "0f1e2d3c-4b5a-6978-8897-a6b5c4d3e2f1",
+        "kernel": "6.12.118+deb13-amd64",
+        "sensorVersion": "0.1.0",
+        "clockTicks": 100
+    },
+    "processes": [
+        {
+            "pid": 100,
+            "ppid": 1,
+            "startTicks": "5000",
+            "uid": 1000000,
+            "comm": "frpc",
+            "argv": [
+                "frpc",
+                "-c",
+                "/etc/frp/frpc.ini",
+                "--token=«redacted»",
+                "--password",
+                "«redacted»",
+                "postgres://bob:«redacted»@db:5432/x",
+                "«redacted»"
+            ],
+            "argvTruncated": false,
+            "exe": {
+                "path": "../../files/frpc",
+                "dev": "2049",
+                "ino": "1846171",
+                "size": 17,
+                "mtimeSec": 1796735441,
+                "deleted": false,
+                "memfd": false,
+                "sha256": "c34cd5873aa9834cf7de6c8a3d96e438d6409d491d7fc95a5e7e4805d09d1657",
+                "error": null
+            },
+            "cgroup": "/lxc.payload.nyc-a1b2c3d4e5f60718293a4b5c6d7e8f90/system.slice/frpc.service",
+            "netns": "4026532001",
+            "mntns": "4026533100",
+            "state": "S",
+            "threads": 3,
+            "utimeTicks": 70,
+            "stimeTicks": 30,
+            "rssBytes": 2097152,
+            "libraries": [
+                "/usr/lib/x86_64-linux-gnu/libc.so.6",
+                "/usr/lib/x86_64-linux-gnu/libtun.so"
+            ]
+        },
+        {
+            "pid": 101,
+            "ppid": 100,
+            "startTicks": "5100",
+            "uid": 1000000,
+            "comm": "sleep",
+            "argv": [
+                "sleep",
+                "infinity"
+            ],
+            "argvTruncated": false,
+            "exe": {
+                "path": "../../files/gone (deleted)",
+                "dev": "2049",
+                "ino": "1846172",
+                "size": 20,
+                "mtimeSec": 1796735441,
+                "deleted": true,
+                "memfd": false,
+                "sha256": "35325623cda65f4c4de3cce032a9abd9931755359b91fd169e9deee4574f6d9e",
+                "error": null
+            },
+            "cgroup": "/lxc.payload.nyc-a1b2c3d4e5f60718293a4b5c6d7e8f90/system.slice/ssh.service",
+            "netns": "4026532001",
+            "mntns": "4026533101",
+            "state": "S",
+            "threads": 3,
+            "utimeTicks": 70,
+            "stimeTicks": 30,
+            "rssBytes": 2097152,
+            "libraries": []
+        },
+        {
+            "pid": 102,
+            "ppid": 1,
+            "startTicks": "6000",
+            "uid": 1000001,
+            "comm": "weird) name",
+            "argv": [
+                "weird",
+                "--api-key=«redacted»"
+            ],
+            "argvTruncated": false,
+            "exe": {
+                "path": "/memfd:payload (deleted)",
+                "dev": "0",
+                "ino": "0",
+                "size": 0,
+                "mtimeSec": 0,
+                "deleted": true,
+                "memfd": true,
+                "sha256": null,
+                "error": "open exe: No such file or directory (os error 2)"
+            },
+            "cgroup": "/system.slice/incus-prod-nyc-0123456789abcdef0123456789abcdef.scope/init.scope",
+            "netns": "4026532002",
+            "mntns": "4026533102",
+            "state": "R",
+            "threads": 3,
+            "utimeTicks": 70,
+            "stimeTicks": 30,
+            "rssBytes": 2097152,
+            "libraries": []
+        }
+    ],
+    "netns": [
+        {
+            "inode": "4026532001",
+            "interfaces": [
+                {
+                    "name": "lo",
+                    "rxBytes": 1000,
+                    "txBytes": 1000,
+                    "rxPackets": 10,
+                    "txPackets": 10
+                },
+                {
+                    "name": "eth0",
+                    "rxBytes": 900000,
+                    "txBytes": 450000,
+                    "rxPackets": 1200,
+                    "txPackets": 800
+                }
+            ],
+            "sockets": [
+                {
+                    "protocol": "tcp",
+                    "localAddress": "127.0.0.1",
+                    "localPort": 8080,
+                    "remoteAddress": "0.0.0.0",
+                    "remotePort": 0,
+                    "state": "LISTEN",
+                    "inode": "5001",
+                    "pids": [
+                        100
+                    ]
+                },
+                {
+                    "protocol": "tcp",
+                    "localAddress": "192.168.2.15",
+                    "localPort": 50000,
+                    "remoteAddress": "192.168.0.1",
+                    "remotePort": 443,
+                    "state": "ESTABLISHED",
+                    "inode": "5002",
+                    "pids": [
+                        100
+                    ]
+                },
+                {
+                    "protocol": "tcp6",
+                    "localAddress": "::1",
+                    "localPort": 22,
+                    "remoteAddress": "::",
+                    "remotePort": 0,
+                    "state": "LISTEN",
+                    "inode": "5003",
+                    "pids": []
+                },
+                {
+                    "protocol": "tcp6",
+                    "localAddress": "2001:db8::1",
+                    "localPort": 40000,
+                    "remoteAddress": "2001:db8::2",
+                    "remotePort": 443,
+                    "state": "ESTABLISHED",
+                    "inode": "5004",
+                    "pids": [
+                        100
+                    ]
+                },
+                {
+                    "protocol": "udp",
+                    "localAddress": "0.0.0.0",
+                    "localPort": 68,
+                    "remoteAddress": "0.0.0.0",
+                    "remotePort": 0,
+                    "state": "UNCONN",
+                    "inode": "5005",
+                    "pids": []
+                },
+                {
+                    "protocol": "udp6",
+                    "localAddress": "::ffff:127.0.0.1",
+                    "localPort": 8080,
+                    "remoteAddress": "::ffff:127.0.0.2",
+                    "remotePort": 53,
+                    "state": "ESTABLISHED",
+                    "inode": "5006",
+                    "pids": []
+                }
+            ]
+        },
+        {
+            "inode": "4026532002",
+            "interfaces": [
+                {
+                    "name": "lo",
+                    "rxBytes": 0,
+                    "txBytes": 0,
+                    "rxPackets": 0,
+                    "txPackets": 0
+                }
+            ],
+            "sockets": []
+        }
+    ],
+    "truncated": [],
+    "errors": [
+        {
+            "scope": "pid 102",
+            "message": "exe: open exe: No such file or directory (os error 2)"
+        }
+    ]
+}

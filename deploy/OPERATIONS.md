@@ -133,6 +133,10 @@ openssl rand -hex 32   # ssh.proxyToken
 - `http.proxyToken` and `ssh.proxyToken`: 32–1024 character ASCII using only
   letters, digits, `_`, or `-`. `openssl rand -hex 32` is valid. The HTTP and
   SSH WebSocket handlers refuse to start with an empty token.
+- `inspector.token` (`INSPECTOR_TOKEN`): same format, but optional.
+  The container inspector connects in to `/ws/inspector` with it; empty leaves
+  the endpoint closed and `/api/admin/inspection/*` answers 503
+  `INSPECTOR_UNAVAILABLE`.
 
 `runtime.nodeEnv` (`NODE_ENV`) defaults to `production`: an unset value gets the
 production checks above. The insecure development fallbacks (a built-in JWT
@@ -2083,6 +2087,63 @@ GPU 与 CPU 一样是共享的：同一张卡可以同时绑定到任意多个�
   放行 16 MiB 以上的请求体（见上面 nginx 示例的 `client_max_body_size 17m`）。其余 JSON 请求 ≤ 256 KiB。
 - 并发：系统设置「容器脚本同时执行数」全平台默认 8、每台服务器默认 2，不占 reconcile 的槽位。
 - 暂停、归档只停止以后的执行，不撤销已经做过的修改。
+
+## 容器巡查（可选，P0 影子模式）
+
+巡查器（`packages/inspector`）只读地观察容器里跑着什么，只记录、只告警，不做任何处置。由三部分组成：每台 Incus 主机一个 `nyabase-sensor`、
+manager 上的 Compose 服务 `inspector`（profile `inspection`）、它经宿主机 Docker 启动的沙箱 analyzer（`--network none --read-only`）。
+Backend 只多一个配置项 `inspector.token`（`INSPECTOR_TOKEN`），为空时整个功能关闭。
+
+### 部署 manager 侧
+
+1. 在 runner 上从发布提交的干净工作树构建两个镜像并导入 manager：
+   `docker build -f deploy/Dockerfile.inspector --build-arg NYABASE_VERSION=<sha> -t nyabase-inspector:<sha> .`，
+   `docker build -t nyabase-analyzer:<sha> tools/analyzer`，然后 `docker save … | gzip | ssh … docker load`。
+2. 数据目录（制品、YARA 规则副本、模型网关 env 文件）：`install -d -m 0700 -o 10002 -g 10002 /var/lib/nyabase-inspector`。
+   它在宿主机与容器里是同一路径，analyzer 容器从这里挂载待分析的文件。
+3. `deploy/.env` 加上 `COMPOSE_PROFILES=inspection`、`NYABASE_INSPECTOR_VERSION`、`INSPECTOR_TOKEN`（`openssl rand -hex 32`，
+   Backend 与巡查器共用）、`INSPECTOR_DB_PASSWORD` 与 `INSPECTOR_DATABASE_URL`、`INSPECTOR_PUBLIC_URL`（传感器访问的 TLS 地址）、
+   `DOCKER_GID`（`getent group docker | cut -d: -f3`）。见 `.env.example` 末尾。
+4. `deploy/inspector.yaml` 从 `inspector.example.yaml` 复制，`analyzer.image` 写本次的 `nyabase-analyzer:<sha>`；
+   `chown 10002:10002`，`chmod 0400`。启用模型调查时，`model.env`（`LITELLM_BASE_URL`、`LITELLM_API_KEY`）放在数据目录里，同样 0400 / 10002。
+5. TLS 边缘把 `/api/sensor/` 转给巡查器（制品上传可达数百 MiB，不缓冲）：
+
+   ```nginx
+   location /api/sensor/ {
+       proxy_pass http://127.0.0.1:8480;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       client_max_body_size 800m;
+       proxy_request_buffering off;
+       proxy_read_timeout 600s;
+       proxy_send_timeout 600s;
+   }
+   ```
+
+6. `docker compose --env-file .env up -d`：建 `nyabase_inspector` 角色与库（`postgres-inspector-role`），启动巡查器，
+   Backend 因环境变化重建以读到令牌。巡查器连上后管理后台「巡查」页面可用；未连接时这些页面返回 503 `INSPECTOR_UNAVAILABLE`。
+7. （可选）导入平台镜像清单，系统镜像里的二进制按 sha256 直接判定为正常：把 `by: "image"` 的 JSONL 放进数据目录，
+   `docker compose run --rm --no-deps inspector image-verdicts import /var/lib/nyabase-inspector/<file>.jsonl --config /etc/nyabase/inspector.yaml`。
+
+### 安装传感器
+
+管理后台「巡查 → 传感器」生成一次性接入令牌（24 小时），每台主机一个，然后在主机上以 root 运行：
+
+```bash
+./install.sh --inspector https://<manager> --token nyie.… --ca /etc/nyabase/backend-ca.pem --binary ./nyabase-sensor
+```
+
+`install.sh` 与 `nyabase-sensor.service` 在 `tools/sensor/deploy/`，二进制用 `tools/sensor/Dockerfile` 构建（静态 musl）。
+单元以 `nyabase-sensor` 用户运行，只有 `CAP_SYS_PTRACE` 与 `CAP_DAC_READ_SEARCH`，`CPUQuota=50%`、`MemoryMax=512M`，只读 `/proc`，
+从不进入容器的挂载命名空间、不执行容器里的任何文件。重新运行 `install.sh` 会更新二进制与单元，凭据存在时不会重新接入（`--reenroll` 才会）。
+卸载：`systemctl disable --now nyabase-sensor`，删除 `/usr/local/bin/nyabase-sensor`、`/etc/nyabase-sensor`、`/var/lib/nyabase-sensor`，并在后台吊销该传感器。
+
+### 升级与回滚
+
+巡查器与 Backend 版本独立：改 `NYABASE_INSPECTOR_VERSION` 后 `docker compose up -d --no-build inspector`。它自己的库只追加迁移（`packages/inspector/migrations`）。
+关闭：先 `docker compose --profile inspection rm -sf inspector`（关掉 profile 的服务不算 orphan，`up -d --remove-orphans` 不会停它，而它挂着 docker socket），
+再删掉 `COMPOSE_PROFILES`、清空 `INSPECTOR_TOKEN` 并 `docker compose up -d`（Backend 重建），去掉 nginx 的 `location /api/sensor/` 并 reload，
+最后在各主机上按上文卸载传感器（传感器连不上巡查器时只会按退避重试，不影响主机，但没有理由留着）。
 
 ## Workload images
 

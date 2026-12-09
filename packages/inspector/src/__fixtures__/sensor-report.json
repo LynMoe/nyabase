@@ -1,0 +1,242 @@
+{
+  "dropped": 0,
+  "hello": {
+    "bootId": "0f1e2d3c-4b5a-6978-8897-a6b5c4d3e2f1",
+    "capabilities": [
+      "proc",
+      "artifact"
+    ],
+    "hostname": "gpu-host-1",
+    "protocolVersion": 1,
+    "sensorVersion": "0.1.0"
+  },
+  "runId": "0ec025da-ee40-4a8d-b807-5f5575199a20",
+  "seq": 1,
+  "snapshot": {
+    "errors": [
+      {
+        "message": "exe: open exe: No such file or directory (os error 2)",
+        "scope": "pid 102"
+      }
+    ],
+    "host": {
+      "bootId": "0f1e2d3c-4b5a-6978-8897-a6b5c4d3e2f1",
+      "clockTicks": 100,
+      "hostname": "gpu-host-1",
+      "kernel": "6.12.118+deb13-amd64",
+      "sensorVersion": "0.1.0"
+    },
+    "netns": [
+      {
+        "inode": "4026532001",
+        "interfaces": [
+          {
+            "name": "lo",
+            "rxBytes": 1000,
+            "rxPackets": 10,
+            "txBytes": 1000,
+            "txPackets": 10
+          },
+          {
+            "name": "eth0",
+            "rxBytes": 900000,
+            "rxPackets": 1200,
+            "txBytes": 450000,
+            "txPackets": 800
+          }
+        ],
+        "sockets": [
+          {
+            "inode": "5001",
+            "localAddress": "127.0.0.1",
+            "localPort": 8080,
+            "pids": [
+              100
+            ],
+            "protocol": "tcp",
+            "remoteAddress": "0.0.0.0",
+            "remotePort": 0,
+            "state": "LISTEN"
+          },
+          {
+            "inode": "5002",
+            "localAddress": "192.168.2.15",
+            "localPort": 50000,
+            "pids": [
+              100
+            ],
+            "protocol": "tcp",
+            "remoteAddress": "192.168.0.1",
+            "remotePort": 443,
+            "state": "ESTABLISHED"
+          },
+          {
+            "inode": "5003",
+            "localAddress": "::1",
+            "localPort": 22,
+            "pids": [],
+            "protocol": "tcp6",
+            "remoteAddress": "::",
+            "remotePort": 0,
+            "state": "LISTEN"
+          },
+          {
+            "inode": "5004",
+            "localAddress": "2001:db8::1",
+            "localPort": 40000,
+            "pids": [
+              100
+            ],
+            "protocol": "tcp6",
+            "remoteAddress": "2001:db8::2",
+            "remotePort": 443,
+            "state": "ESTABLISHED"
+          },
+          {
+            "inode": "5005",
+            "localAddress": "0.0.0.0",
+            "localPort": 68,
+            "pids": [],
+            "protocol": "udp",
+            "remoteAddress": "0.0.0.0",
+            "remotePort": 0,
+            "state": "UNCONN"
+          },
+          {
+            "inode": "5006",
+            "localAddress": "::ffff:127.0.0.1",
+            "localPort": 8080,
+            "pids": [],
+            "protocol": "udp6",
+            "remoteAddress": "::ffff:127.0.0.2",
+            "remotePort": 53,
+            "state": "ESTABLISHED"
+          }
+        ]
+      },
+      {
+        "inode": "4026532002",
+        "interfaces": [
+          {
+            "name": "lo",
+            "rxBytes": 0,
+            "rxPackets": 0,
+            "txBytes": 0,
+            "txPackets": 0
+          }
+        ],
+        "sockets": []
+      }
+    ],
+    "processes": [
+      {
+        "argv": [
+          "frpc",
+          "-c",
+          "/etc/frp/frpc.ini",
+          "--token=«redacted»",
+          "--password",
+          "«redacted»",
+          "postgres://bob:«redacted»@db:5432/x",
+          "«redacted»"
+        ],
+        "argvTruncated": false,
+        "cgroup": "/lxc.payload.nyc-a1b2c3d4e5f60718293a4b5c6d7e8f90/system.slice/frpc.service",
+        "comm": "frpc",
+        "exe": {
+          "deleted": false,
+          "dev": "2049",
+          "error": null,
+          "ino": "1733155",
+          "memfd": false,
+          "mtimeSec": 1796737857,
+          "path": "../../files/frpc",
+          "sha256": "c34cd5873aa9834cf7de6c8a3d96e438d6409d491d7fc95a5e7e4805d09d1657",
+          "size": 17
+        },
+        "libraries": [
+          "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "/usr/lib/x86_64-linux-gnu/libtun.so"
+        ],
+        "mntns": "4026533100",
+        "netns": "4026532001",
+        "pid": 100,
+        "ppid": 1,
+        "rssBytes": 2097152,
+        "startTicks": "5000",
+        "state": "S",
+        "stimeTicks": 30,
+        "threads": 3,
+        "uid": 1000000,
+        "utimeTicks": 70
+      },
+      {
+        "argv": [
+          "sleep",
+          "infinity"
+        ],
+        "argvTruncated": false,
+        "cgroup": "/lxc.payload.nyc-a1b2c3d4e5f60718293a4b5c6d7e8f90/system.slice/ssh.service",
+        "comm": "sleep",
+        "exe": {
+          "deleted": true,
+          "dev": "2049",
+          "error": null,
+          "ino": "1733156",
+          "memfd": false,
+          "mtimeSec": 1796737857,
+          "path": "../../files/gone (deleted)",
+          "sha256": "35325623cda65f4c4de3cce032a9abd9931755359b91fd169e9deee4574f6d9e",
+          "size": 20
+        },
+        "libraries": [],
+        "mntns": "4026533101",
+        "netns": "4026532001",
+        "pid": 101,
+        "ppid": 100,
+        "rssBytes": 2097152,
+        "startTicks": "5100",
+        "state": "S",
+        "stimeTicks": 30,
+        "threads": 3,
+        "uid": 1000000,
+        "utimeTicks": 70
+      },
+      {
+        "argv": [
+          "weird",
+          "--api-key=«redacted»"
+        ],
+        "argvTruncated": false,
+        "cgroup": "/system.slice/incus-prod-nyc-0123456789abcdef0123456789abcdef.scope/init.scope",
+        "comm": "weird) name",
+        "exe": {
+          "deleted": true,
+          "dev": "0",
+          "error": "open exe: No such file or directory (os error 2)",
+          "ino": "0",
+          "memfd": true,
+          "mtimeSec": 0,
+          "path": "/memfd:payload (deleted)",
+          "sha256": null,
+          "size": 0
+        },
+        "libraries": [],
+        "mntns": "4026533102",
+        "netns": "4026532002",
+        "pid": 102,
+        "ppid": 1,
+        "rssBytes": 2097152,
+        "startTicks": "6000",
+        "state": "R",
+        "stimeTicks": 30,
+        "threads": 3,
+        "uid": 1000001,
+        "utimeTicks": 70
+      }
+    ],
+    "takenAt": "2026-12-08T13:56:46.730Z",
+    "truncated": [],
+    "version": 1
+  }
+}

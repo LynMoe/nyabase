@@ -88,7 +88,25 @@ types come from `@nyabase/common`, so DTO drift fails `pnpm e2e:check`.
 | `10-gpu` | GPU enablement, claim, release (skipped without a GPU host) |
 | `11-isolation` | another user's resources: 403 / 404 |
 | `12-runtime-constraints` | per-user CPU sets, reserved CPUs, aggregate memory, uniform limits, isolated uid maps, IPv6 guard, drift revert |
+| `17-inspection` | container inspector end to end: sensors online, the real frpc renamed `pt_main_thread` (definite `tunnel`/`frp` after the artifact fetch and Go buildinfo analysis), a `tailscale0` tun device (`mesh_vpn` on the netns), an `ssh -R` tunnel, a human verdict through the gateway, audit rows, findings turning inactive |
 | `15-container-scripts` | once-script with an installed file, every-boot reruns after an in-guest reboot and a restart, failure and retry, timeout kill, owner view |
 
 The lapse purge is driven by moving `control.access_lapses.lapsed_at` 15 days into
 the past in the run's database; production code has no test switch.
+
+## Container inspector (`E2E_INSPECTION`, default on; `0` skips it)
+
+`up` also builds `packages/inspector` and the static sensor (cargo musl target if the pinned toolchain
+has it, else `tools/sensor/Dockerfile` through docker) and the image `nyabase-analyzer:e2e` (docker needed).
+It creates the database `<run db>_insp` in the same PostgreSQL server, starts the Backend with a generated
+`INSPECTOR_TOKEN`, starts `inspector serve` (config `inspector.yaml`, listener `E2E_INSPECTOR_PORT`, default
+18480, sensor interval `E2E_SENSOR_INTERVAL` seconds, default 10), obtains one enrollment token per server
+through the gateway (`POST /api/admin/inspection/sensor-enrollments`, `lib/inspection-bootstrap.ts`) and
+starts a run-scoped sensor on every lab host: the binary and credential live in
+`/var/tmp/nyabase-e2e-sensor-<run>-s<n>/`, the transient unit has the same name, and a remote host reaches the
+inspector through its own `ssh -R` tunnel (loopback port `E2E_SENSOR_TUNNEL_PORT`, default 13902, must be
+free on the host). `down` stops the unit, removes the directory, stops the tunnels and the inspector and drops
+the inspector database. The scenario needs the real frpc binary (`E2E_FRPC_BINARY`, default
+`/root/nyabase/.local/inspector/corpus/frp/frpc`) and skips itself without it. Nothing in the guests connects
+out: frpc dials a loopback port nobody listens on (`loginFailExit = false`), the ssh client waits on a silent
+loopback listener, and the tun device is a plain `tailscale0` (never a wireguard interface: that loads a host module).

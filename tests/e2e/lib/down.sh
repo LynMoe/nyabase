@@ -41,11 +41,12 @@ cmd_down() {
   [[ -d "$RUN_DIR" ]] || { log "run $RUN_ID has no directory; dropping its database only"; mkdir -p -m 700 "$RUN_DIR"; }
   log "tearing down run $RUN_ID"
 
+  stop_run_process "$RUN_DIR/inspector.pid"
   stop_run_process "$RUN_DIR/http-proxy.pid"
   stop_run_process "$RUN_DIR/ssh-proxy.pid"
   stop_run_process "$RUN_DIR/backend.pid"
   local tunnel
-  for tunnel in "$RUN_DIR"/tunnel-s*.pid; do
+  for tunnel in "$RUN_DIR"/tunnel-s*.pid "$RUN_DIR"/sensor-tunnel-s*.pid; do
     [[ -e "$tunnel" ]] && stop_run_process "$tunnel"
   done
 
@@ -65,7 +66,7 @@ cmd_down() {
       sid="00000000-0000-0000-0000-000000000000"
     fi
     log "sweeping $target (server $slug ${sid})"
-    if ! lab_bash "$target" "$sid" "${instances:--}" "${volumes:--}" "nyabase-e2e-agent-$RUN_ID-s$idx" <"$E2E_DIR/lib/lab-sweep.sh"; then
+    if ! lab_bash "$target" "$sid" "${instances:--}" "${volumes:--}" "nyabase-e2e-agent-$RUN_ID-s$idx" "nyabase-e2e-sensor-$RUN_ID-s$idx" <"$E2E_DIR/lib/lab-sweep.sh"; then
       log "sweep of $target failed; resources stay recorded in $RUN_DIR/resources.tsv"
       failed=1
     fi
@@ -75,6 +76,7 @@ cmd_down() {
   fi
 
   log "dropping database $DB_NAME"
+  pg_admin -c "DROP DATABASE IF EXISTS \"$(inspector_db_name)\" WITH (FORCE)"
   pg_admin -c "DROP DATABASE IF EXISTS \"$DB_NAME\" WITH (FORCE)"
   rm -rf "$RUN_DIR"
   if [[ -f "$E2E_RUN_ROOT/current" && "$(<"$E2E_RUN_ROOT/current")" == "$RUN_ID" ]]; then

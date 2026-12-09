@@ -1,0 +1,494 @@
+- id: vscode-server-path
+  version: 1
+  kind: process
+  family: vscode-server
+  grade: weak
+  description: 可执行文件或命令行在 ~/.vscode-server/ 下（VS Code Remote-SSH 服务端）。
+  match: (process.exePath != null && process.exePath.contains('/.vscode-server')) || process.argv.exists(a, a.contains('/.vscode-server'))
+  detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行在 ~/.vscode-server/ 下（VS Code Remote-SSH 服务端）。
+  tests:
+    positive:
+      - process:
+          comm: node
+          argv:
+            - /root/.vscode-server/bin/abc123/node
+            - /root/.vscode-server/bin/abc123/out/server-main.js
+          exePath: /root/.vscode-server/bin/abc123/node
+    negative:
+      - process:
+          comm: node
+          argv:
+            - node
+            - app.js
+          exePath: /usr/bin/node
+- id: vscode-server-name
+  version: 1
+  kind: process
+  family: vscode-server
+  grade: weak
+  description: 进程名形如 code-<哈希> 或 code-insiders-<哈希>，是 VS Code 服务端的可执行文件名。
+  match: procNames(process).exists(n, n.matches('^code(-insiders)?-[0-9a-f]{7,40}$'))
+  detail: 进程 {process.comm}（pid {process.pid}）：进程名形如 code-<哈希> 或 code-insiders-<哈希>，是 VS Code 服务端的可执行文件名。
+  tests:
+    positive:
+      - process:
+          comm: code-ddc367ed5c
+          argv:
+            - /root/.vscode-server/code-ddc367ed5c8d
+            - command-shell
+          exePath: /root/.vscode-server/code-ddc367ed5c8d
+    negative:
+      - process:
+          comm: code
+          argv:
+            - code
+            - tunnel
+          exePath: /usr/bin/code
+- id: cursor-server-path
+  version: 1
+  kind: process
+  family: cursor-server
+  grade: weak
+  description: 可执行文件或命令行在 ~/.cursor-server/ 下。
+  match: (process.exePath != null && process.exePath.contains('/.cursor-server')) || process.argv.exists(a, a.contains('/.cursor-server'))
+  detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行在 ~/.cursor-server/ 下。
+  tests:
+    positive:
+      - process:
+          comm: node
+          argv:
+            - /root/.cursor-server/bin/abc/node
+            - server-main.js
+          exePath: /root/.cursor-server/bin/abc/node
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: code-server-proc
+  version: 1
+  kind: process
+  family: code-server
+  grade: weak
+  description: 进程名 code-server，或 argv/路径在 code-server 安装目录。
+  match: procNames(process).exists(n, n == 'code-server') || process.argv.exists(a, a.contains('/lib/code-server') || a.contains('/code-server/'))
+  detail: 进程 {process.comm}（pid {process.pid}）：进程名 code-server，或 argv/路径在 code-server 安装目录。
+  tests:
+    positive:
+      - process:
+          comm: node
+          argv:
+            - node
+            - /usr/lib/code-server/out/node/entry
+          exePath: /usr/lib/code-server/lib/node
+      - process:
+          comm: code-server
+          argv:
+            - code-server
+            - --bind-addr
+            - 0.0.0.0:8080
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: jupyter-proc
+  version: 1
+  kind: process
+  family: jupyter
+  grade: weak
+  description: jupyter-lab / jupyter-notebook / jupyter-server 或 ipykernel_launcher 内核进程。
+  match: procNames(process).exists(n, n in ['jupyter', 'jupyter-lab', 'jupyter-notebook', 'jupyter-server', 'jupyterhub']) || process.argv.exists(a, a.matches('(^|/)jupyter[-_](lab|notebook|server|core|hub)') || a.contains('ipykernel_launcher'))
+  detail: 进程 {process.comm}（pid {process.pid}）：jupyter-lab / jupyter-notebook / jupyter-server 或 ipykernel_launcher 内核进程。
+  tests:
+    positive:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - /usr/local/bin/jupyter-lab
+            - --ip=0.0.0.0
+          exePath: /usr/bin/python3
+      - process:
+          comm: python
+          argv:
+            - python
+            - -m
+            - ipykernel_launcher
+            - -f
+            - /root/.local/share/jupyter/runtime/kernel-1.json
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: sshd-proc
+  version: 1
+  kind: process
+  family: ssh-tools
+  grade: weak
+  description: 'sshd 进程（含会话子进程 "sshd: user@pts/0"）。'
+  match: procNames(process).exists(n, n == 'sshd' || n == 'sshd:') || process.argv.exists(a, a.startsWith('sshd:'))
+  detail: '进程 {process.comm}（pid {process.pid}）：sshd 进程（含会话子进程 "sshd: user@pts/0"）。'
+  tests:
+    positive:
+      - process:
+          comm: sshd
+          argv:
+            - /usr/sbin/sshd
+            - -D
+          exePath: /usr/sbin/sshd
+      - process:
+          comm: sshd
+          argv:
+            - "sshd: root@pts/0"
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: tmux-proc
+  version: 1
+  kind: process
+  family: ssh-tools
+  grade: weak
+  description: tmux 或 screen 终端复用器。
+  match: procNames(process).exists(n, n == 'tmux' || n.startsWith('tmux:') || n == 'screen')
+  detail: 进程 {process.comm}（pid {process.pid}）：tmux 或 screen 终端复用器。
+  tests:
+    positive:
+      - process:
+          comm: "tmux: server"
+          argv:
+            - tmux
+            - new
+            - -s
+            - a
+          exePath: /usr/bin/tmux
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: watch-nvidia-smi
+  version: 1
+  kind: process
+  family: ssh-tools
+  grade: weak
+  description: "`watch nvidia-smi` 之类的 GPU 监视命令。"
+  match: procNames(process).exists(n, n in ['watch', 'nvidia-smi', 'nvitop', 'gpustat', 'nvtop']) && !process.argv.exists(a, a.contains('curl') || a.contains('wget'))
+  detail: 进程 {process.comm}（pid {process.pid}）：`watch nvidia-smi` 之类的 GPU 监视命令。
+  tests:
+    positive:
+      - process:
+          comm: watch
+          argv:
+            - watch
+            - -n
+            - "1"
+            - nvidia-smi
+          exePath: /usr/bin/watch
+      - process:
+          comm: nvitop
+          argv:
+            - nvitop
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ai-coding-agents-name
+  version: 2
+  kind: process
+  family: ai-coding-agents
+  grade: weak
+  description: 进程名是已知 AI 编程助手的组件（codex、codex-code-mode、copilot-runtime、doubao、zcode-cli、ckg_server、agent-harness、claude、trae-helper、codebuddy…）。
+  match: procNames(process).exists(n, n in ['codex', 'codex-code-mode', 'copilot-runtime', 'doubao', 'doubao_mcp_help', 'zcode-cli', 'ckg_server', 'agent-harness', 'file_utils_host', 'claude', 'trae-helper', 'codebuddy'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 AI 编程助手 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: codex
+          argv:
+            - codex
+          exePath: /usr/local/bin/codex
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/file_utils_host
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ai-coding-agents-path
+  version: 1
+  kind: process
+  family: ai-coding-agents
+  grade: weak
+  description: 可执行文件或命令行位于 AI 助手的安装目录：~/.codex/、@openai/codex、~/.marscode/、~/.trae/、~/.claude/、@anthropic-ai/claude-code、copilot 语言服务。
+  match: (process.exePath != null && ['/.codex/', '@openai/codex', '/.marscode/', '/.trae', '/.claude/', '@anthropic-ai/claude-code', '/copilot-'].exists(s, process.exePath.contains(s))) || process.argv.exists(a, ['/.codex/', '@openai/codex', '/.marscode/', '/.trae', '@anthropic-ai/claude-code'].exists(s, a.contains(s)))
+  detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行位于 AI 助手的安装目录：~/.codex/、@openai/codex、~/.marscode/、~/.trae/、~/.claude/、@anthropic-ai/claude-code、copilot 语言服务。
+  tests:
+    positive:
+      - process:
+          comm: codex
+          argv:
+            - /root/.codex/packages/standalone/releases/1/bin/codex
+          exePath: /root/.codex/packages/standalone/releases/1/bin/codex
+      - process:
+          comm: ai-agent
+          argv:
+            - ai-agent
+          exePath: /root/.marscode/extensions/x/ai-agent
+      - process:
+          comm: node
+          argv:
+            - node
+            - /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js
+          exePath: /usr/bin/node
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ai-coding-agents-go-main
+  version: 1
+  kind: binary
+  family: ai-coding-agents
+  grade: weak
+  description: Go 构建信息（buildinfo）里的主包或主模块是 ide/ckg/codekg/cmd/server / ide/ckg/codekg，即该程序就是 AI 编程助手。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path == 'ide/ckg/codekg/cmd/server' || binary.goBuildInfo.path.startsWith('ide/ckg/codekg/cmd/server/') || binary.goBuildInfo.path == 'ide/ckg/codekg' || binary.goBuildInfo.path.startsWith('ide/ckg/codekg/') || binary.goBuildInfo.mainModule == 'ide/ckg/codekg/cmd/server' || binary.goBuildInfo.mainModule.startsWith('ide/ckg/codekg/cmd/server/') || binary.goBuildInfo.mainModule == 'ide/ckg/codekg' || binary.goBuildInfo.mainModule.startsWith('ide/ckg/codekg/'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: ide/ckg/codekg/cmd/server/cmd/main
+            mainModule: ide/ckg/codekg/cmd/server
+            deps: []
+            settings: {}
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: ide/ckg/codekg
+            mainModule: ide/ckg/codekg
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps:
+              - github.com/spf13/cobra
+            settings: {}
+- id: base-system-name
+  version: 1
+  kind: process
+  family: base-system
+  grade: weak
+  description: 容器内的基础系统服务（systemd、cron、rsyslogd、dbus、agetty）与嵌套 Docker（dockerd、containerd）。
+  match: procNames(process).exists(n, n in ['systemd', 'systemd-journald', 'systemd-logind', 'systemd-resolved', 'systemd-networkd', 'systemd-udevd', 'cron', 'crond', 'rsyslogd', 'dbus-daemon', 'agetty', 'init', 'containerd', 'containerd-shim-runc-v2', 'dockerd', 'docker-proxy', 'nvidia-persistenced', 'unattended-upgr', 'networkd-dispatcher', 'polkitd'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 容器基础系统服务 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: systemd
+          argv:
+            - systemd
+          exePath: /usr/local/bin/systemd
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/polkitd
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ml-runtime-name
+  version: 1
+  kind: process
+  family: ml-runtime
+  grade: weak
+  description: PyTorch 工作线程名（pt_main_thread…）、Python 的 MainThread 或 pytest。
+  match: procNames(process).exists(n, n in ['pt_main_thread', 'pt_data_worker', 'pt_autograd_0', 'mainthread', 'pytest', 'py.test'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 训练与测试运行时线程 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: pt_main_thread
+          argv:
+            - pt_main_thread
+          exePath: /usr/local/bin/pt_main_thread
+      - process:
+          comm: worker
+          argv:
+            - /opt/bin/py.test
+            - run
+          exePath: null
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: ai-coding-agents-install-path
+  version: 1
+  kind: process
+  family: ai-coding-agents
+  grade: weak
+  description: 可执行文件或命令行位于已知 AI 助手的安装位置：Claude Code（~/.local/share/claude/versions/、VS Code 扩展 anthropic.claude-code）、codex（~/.codex/packages/、VS Code 扩展 openai.chatgpt）、Trae（~/.trae-server、~/.trae-cn-server）、CodeBuddy（~/.codebuddy-server）、智谱 zcode（~/.zcode/server）、MarsCode（~/.marscode/ai-chat）、豆包 CLI（~/.local/share/doubao_cli）、Kimi（~/.kimi-code）、GitHub Copilot SDK（node_modules/@github/copilot-sdk-*）。路径由用户决定，只是线索。
+  match: (process.exePath != null && ['/.local/share/claude/versions/', '/anthropic.claude-code-', '/.codex/packages/', '/openai.chatgpt-', '/.trae-server/', '/.trae-cn-server/', '/.codebuddy-server', '/.zcode/server', '/.marscode/ai-chat', '/.local/share/doubao_cli', '/.kimi-code', '/node_modules/@github/copilot-sdk'].exists(s, process.exePath.contains(s))) || process.argv.exists(a, ['/.local/share/claude/versions/', '/.codex/packages/', '/.trae-server/', '/.trae-cn-server/', '/.codebuddy-server', '/.zcode/server', '/.marscode/ai-chat', '/.local/share/doubao_cli', '/.kimi-code', '/node_modules/@github/copilot-sdk'].exists(s, a.contains(s)))
+  detail: 进程 {process.comm}（pid {process.pid}）：可执行文件或命令行位于已知 AI 助手的安装位置。
+  tests:
+    positive:
+      - process:
+          comm: "2.1.3"
+          argv:
+            - /root/.local/share/claude/versions/2.1.3
+          exePath: /root/.local/share/claude/versions/2.1.3
+      - process:
+          comm: codex
+          argv:
+            - codex
+          exePath: /home/u/.codex/packages/standalone/releases/0.1.0-x86_64-unknown-linux-musl/bin/codex
+      - process:
+          comm: codex
+          argv:
+            - codex
+          exePath: /home/u/.vscode-server/extensions/openai.chatgpt-0.4.1-linux-x64/bin/linux-x86_64/codex
+      - process:
+          comm: node
+          argv:
+            - node
+            - /home/u/.codebuddy-server/bin/server.js
+          exePath: /home/u/.codebuddy-server/node
+      - process:
+          comm: ckg_server
+          argv:
+            - /home/u/.trae-cn-server/data/ckg/ckg_server
+          exePath: /home/u/.trae-cn-server/data/ckg/ckg_server
+      - process:
+          comm: node
+          argv:
+            - node
+            - /home/u/node_modules/@github/copilot-sdk-linux-x64/index.js
+          exePath: /usr/bin/node
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+      - process:
+          comm: claude
+          argv:
+            - claude
+          exePath: /opt/claude/bin/claude
+- id: vscode-python-pet-path
+  version: 1
+  kind: process
+  family: vscode-server
+  grade: weak
+  description: ms-python 扩展自带的环境发现程序 pet（~/.vscode-server/extensions/ms-python.python-*/python-env-tools/bin/pet）。
+  match: process.exePath != null && process.exePath.contains('/ms-python.python-') && process.exePath.contains('/python-env-tools/')
+  detail: 进程 {process.comm}（pid {process.pid}）：位于 ms-python 扩展的 python-env-tools 目录（VS Code 的 Python 环境发现程序）。
+  tests:
+    positive:
+      - process:
+          comm: pet
+          argv:
+            - pet
+            - server
+          exePath: /home/u/.vscode-server/extensions/ms-python.python-2024.1.1-linux-x64/python-env-tools/bin/pet
+    negative:
+      - process:
+          comm: pet
+          argv:
+            - pet
+          exePath: /usr/local/bin/pet
+- id: cli-proxy-api-name
+  version: 1
+  kind: process
+  family: cli-proxy-api
+  grade: weak
+  description: 进程名、可执行文件名或 argv[0] 是 cli-proxy-api / cliproxyapi（CLIProxyAPI）。自己用允许；是否在向他人提供服务由行为判断（见 behaviour.yaml 与 proxy_service 的说明），这里只是线索。
+  match: procNames(process).exists(n, n in ['cli-proxy-api', 'cliproxyapi'])
+  detail: 进程 {process.comm}（pid {process.pid}）的名称与 CLIProxyAPI 的程序名一致
+  tests:
+    positive:
+      - process:
+          comm: cli-proxy-api
+          argv:
+            - ./cli-proxy-api
+            - -config
+            - config.yaml
+          exePath: /home/u/eta/cli-proxy-api
+    negative:
+      - process:
+          comm: python3
+          argv:
+            - python3
+            - train.py
+          exePath: /usr/bin/python3
+- id: cli-proxy-api-go-main
+  version: 1
+  kind: binary
+  family: cli-proxy-api
+  grade: weak
+  description: Go 构建信息（buildinfo）里的主包或主模块是 github.com/router-for-me/CLIProxyAPI，即该程序就是 CLIProxyAPI。
+  match: binary.goBuildInfo != null && (binary.goBuildInfo.path.startsWith('github.com/router-for-me/CLIProxyAPI') || binary.goBuildInfo.mainModule.startsWith('github.com/router-for-me/CLIProxyAPI'))
+  detail: Go buildinfo 主包 {binary.goBuildInfo.path}（模块 {binary.goBuildInfo.mainModule}）
+  tests:
+    positive:
+      - binary:
+          goBuildInfo:
+            goVersion: go1.24.0
+            path: github.com/router-for-me/CLIProxyAPI/v6/cmd/server
+            mainModule: github.com/router-for-me/CLIProxyAPI/v6
+            deps: []
+            settings: {}
+    negative:
+      - binary:
+          goBuildInfo: null
+      - binary:
+          goBuildInfo:
+            goVersion: go1.22.0
+            path: example.com/other/cmd
+            mainModule: example.com/other
+            deps: []
+            settings: {}

@@ -27,6 +27,9 @@ export const ACCESS = {
   grantBundles: Role.UserAdmin,
   audit: Role.UserAdmin,
   systemSettings: Role.Admin,
+  /** 巡查 (container inspector): the read pages; verdicts and sensors need `inspectionManage`. */
+  inspection: Role.UserAdmin,
+  inspectionManage: Role.Admin,
 } as const satisfies Record<string, AccessRule>;
 
 export function canAccess(role: Role | undefined, rule: AccessRule): boolean {

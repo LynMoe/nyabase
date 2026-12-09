@@ -1,0 +1,4 @@
+559a0000-559a1000 r-xp 00000000 08:01 11 /usr/local/bin/frpc
+7f000000-7f100000 r-xp 00000000 08:01 12 /usr/lib/x86_64-linux-gnu/libc.so.6
+7f100000-7f200000 r-xp 00000000 08:01 13 /usr/lib/x86_64-linux-gnu/libtun.so
+7f200000-7f300000 r--p 00000000 08:01 14 /usr/lib/x86_64-linux-gnu/libdata.so.1
