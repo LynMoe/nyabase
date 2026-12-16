@@ -29,7 +29,11 @@ import { PgTransactionManager } from '../platform/persistence-pg/transaction.js'
 import { lockOidcPolicy } from '../platform/persistence-pg/advisory-locks.js';
 import { AuditService } from '../iam/audit.service.js';
 import { type Actor, requireUserId } from '../iam/actor.js';
-import { assertActorRole } from '../iam/administration.js';
+import {
+  assertActorRole,
+  pruneUnusedTagsInTransaction,
+  resolveOrCreateTagIdsByNames,
+} from '../iam/administration.js';
 import { OidcClientsRepository } from './oidc-clients.repository.js';
 import { generateOpaqueToken, secretPrefix, sha256Hex } from './oidc-crypto.js';
 
@@ -67,8 +71,8 @@ export class OidcClientsService {
     const requirePkce = confidential ? (dto.requirePkce ?? false) : true;
 
     const client = await this.transactions.run(async (transaction) => {
-      await lockOidcPolicy(transaction);
       await assertActorRole(transaction, actorId, Role.Admin);
+      await lockOidcPolicy(transaction);
 
       const total = await transaction.selectFrom('iam.oidc_clients')
         .select(sql<number>`count(*)::integer`.as('count'))
@@ -80,7 +84,10 @@ export class OidcClientsService {
         });
       }
       await this.assertUniqueIdentity(transaction, dto.name, clientIdentifier);
-      await this.validateGrantTargets(transaction, dto.authorizedTagIds, dto.authorizedUserIds);
+      const authorizedTagIds = dto.authorizedTags !== undefined
+        ? await resolveOrCreateTagIdsByNames(transaction, dto.authorizedTags, this.audit, actorId)
+        : (dto.authorizedTagIds ?? []);
+      await this.validateGrantTargets(transaction, authorizedTagIds, dto.authorizedUserIds);
 
       const id = randomUUID();
       const now = new Date();
@@ -96,6 +103,7 @@ export class OidcClientsService {
         allowed_scopes: dto.allowedScopes,
         require_pkce: requirePkce,
         skip_consent: dto.skipConsent,
+        allow_all_users: dto.allowAllUsers,
         enabled: dto.enabled,
         revision: 1,
         created_by: actorId,
@@ -103,7 +111,7 @@ export class OidcClientsService {
         updated_at: now,
       }).execute();
 
-      await this.writeGrantTargets(transaction, id, dto.authorizedTagIds, dto.authorizedUserIds, now);
+      await this.writeGrantTargets(transaction, id, authorizedTagIds, dto.authorizedUserIds, now);
 
       await this.audit.append(
         transaction,
@@ -116,7 +124,8 @@ export class OidcClientsService {
           clientId: clientIdentifier,
           clientType: dto.clientType,
           allowedScopes: dto.allowedScopes,
-          authorizedTagCount: dto.authorizedTagIds.length,
+          allowAllUsers: dto.allowAllUsers,
+          authorizedTagCount: authorizedTagIds.length,
           authorizedUserCount: dto.authorizedUserIds.length,
         },
       );
@@ -131,8 +140,8 @@ export class OidcClientsService {
   async update(actor: Actor, id: string, dto: UpdateOidcClientRequest): Promise<OidcClientDto> {
     const actorId = requireUserId(actor);
     return this.transactions.run(async (transaction) => {
-      await lockOidcPolicy(transaction);
       await assertActorRole(transaction, actorId, Role.Admin);
+      await lockOidcPolicy(transaction);
 
       const existing = await transaction.selectFrom('iam.oidc_clients')
         .selectAll()
@@ -153,10 +162,14 @@ export class OidcClientsService {
       if (dto.name !== undefined && dto.name.toLowerCase() !== existing.name.toLowerCase()) {
         await this.assertUniqueIdentity(transaction, dto.name, undefined, id);
       }
-      if (dto.authorizedTagIds !== undefined || dto.authorizedUserIds !== undefined) {
+      const updatingTags = dto.authorizedTags !== undefined || dto.authorizedTagIds !== undefined;
+      const nextTagIds = dto.authorizedTags !== undefined
+        ? await resolveOrCreateTagIdsByNames(transaction, dto.authorizedTags, this.audit, actorId)
+        : dto.authorizedTagIds;
+      if (updatingTags || dto.authorizedUserIds !== undefined) {
         await this.validateGrantTargets(
           transaction,
-          dto.authorizedTagIds ?? [],
+          nextTagIds ?? [],
           dto.authorizedUserIds ?? [],
         );
       }
@@ -170,18 +183,26 @@ export class OidcClientsService {
         ...(dto.allowedScopes !== undefined ? { allowed_scopes: dto.allowedScopes } : {}),
         ...(dto.requirePkce !== undefined ? { require_pkce: dto.requirePkce } : {}),
         ...(dto.skipConsent !== undefined ? { skip_consent: dto.skipConsent } : {}),
+        ...(dto.allowAllUsers !== undefined ? { allow_all_users: dto.allowAllUsers } : {}),
         ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
         revision: nextRevision,
         updated_at: now,
       }).where('id', '=', id).execute();
 
-      if (dto.authorizedTagIds !== undefined) {
+      let removedTagIds: string[] = [];
+      if (nextTagIds !== undefined) {
+        const previous = await transaction.selectFrom('iam.oidc_client_tag_grants')
+          .select('tag_id')
+          .where('client_id', '=', id)
+          .execute();
+        const nextSet = new Set(nextTagIds);
+        removedTagIds = previous.map((row) => row.tag_id).filter((tagId) => !nextSet.has(tagId));
         await transaction.deleteFrom('iam.oidc_client_tag_grants')
           .where('client_id', '=', id)
           .execute();
-        if (dto.authorizedTagIds.length > 0) {
+        if (nextTagIds.length > 0) {
           await transaction.insertInto('iam.oidc_client_tag_grants')
-            .values(dto.authorizedTagIds.map((tagId) => ({
+            .values(nextTagIds.map((tagId) => ({
               client_id: id,
               tag_id: tagId,
               created_at: now,
@@ -205,12 +226,14 @@ export class OidcClientsService {
       }
 
       if (
-        dto.authorizedTagIds !== undefined
+        updatingTags
         || dto.authorizedUserIds !== undefined
+        || dto.allowAllUsers === false
         || dto.enabled === false
       ) {
         await this.revokeLostAccessForClient(transaction, id);
       }
+      await pruneUnusedTagsInTransaction(transaction, removedTagIds);
 
       await this.audit.append(
         transaction,
@@ -223,7 +246,8 @@ export class OidcClientsService {
           clientId: existing.client_id,
           revision: nextRevision,
           enabled: dto.enabled,
-          accessChanged: dto.authorizedTagIds !== undefined || dto.authorizedUserIds !== undefined,
+          allowAllUsers: dto.allowAllUsers,
+          accessChanged: updatingTags || dto.authorizedUserIds !== undefined || dto.allowAllUsers !== undefined,
         },
       );
       const hydrated = await this.clients.findDtoById(id, transaction);
@@ -241,8 +265,8 @@ export class OidcClientsService {
     const rawSecret = generateOpaqueToken('nyas_', 32);
 
     const client = await this.transactions.run(async (transaction) => {
-      await lockOidcPolicy(transaction);
       await assertActorRole(transaction, actorId, Role.Admin);
+      await lockOidcPolicy(transaction);
 
       const existing = await transaction.selectFrom('iam.oidc_clients')
         .selectAll()
@@ -287,8 +311,8 @@ export class OidcClientsService {
   async delete(actor: Actor, id: string): Promise<{ deleted: boolean }> {
     const actorId = requireUserId(actor);
     return this.transactions.run(async (transaction) => {
-      await lockOidcPolicy(transaction);
       await assertActorRole(transaction, actorId, Role.Admin);
+      await lockOidcPolicy(transaction);
 
       const existing = await transaction.selectFrom('iam.oidc_clients')
         .select(['id', 'name', 'client_id'])
@@ -297,7 +321,12 @@ export class OidcClientsService {
         .executeTakeFirst();
       if (!existing) throw new NotFoundException('OIDC client not found');
 
+      const previousTags = await transaction.selectFrom('iam.oidc_client_tag_grants')
+        .select('tag_id')
+        .where('client_id', '=', id)
+        .execute();
       await transaction.deleteFrom('iam.oidc_clients').where('id', '=', id).execute();
+      await pruneUnusedTagsInTransaction(transaction, previousTags.map((row) => row.tag_id));
       await this.audit.append(
         transaction,
         actorId,

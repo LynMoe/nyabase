@@ -177,6 +177,7 @@ describePg('OIDC IdP end-to-end persistence and protocol (PostgreSQL)', () => {
         ],
         requirePkce: true,
         skipConsent: false,
+        allowAllUsers: false,
         enabled: true,
         authorizedTagIds: [],
         authorizedUserIds: [],
@@ -364,6 +365,46 @@ describePg('OIDC IdP end-to-end persistence and protocol (PostgreSQL)', () => {
       const mustChangeUser: AuthUser = { ...bob.user, mustChangePassword: true };
       expect(await provider.prepareAuthorization(mustChangeUser, bob.sessionId, baseParams))
         .toEqual({ kind: 'must_change_password' });
+
+      // 10. allowAllUsers switch: enabling admits untagged Alice & Admin; disabling revokes Alice's token!
+      const latestClient = await clients.get(created.client.id);
+      const allUsersOn = await clients.update(adminActor, created.client.id, {
+        expectedRevision: latestClient.revision,
+        allowAllUsers: true,
+      });
+      expect(allUsersOn.allowAllUsers).toBe(true);
+      expect(allUsersOn.authorizedUserCount).toBe(3);
+      const effAll = await clients.effectiveUsers(created.client.id);
+      expect(effAll.every((entry) => entry.viaAllUsers)).toBe(true);
+
+      const aliceViaAll = await provider.decideAuthorization(alice.user, alice.sessionId, {
+        ...baseParams,
+        decision: 'approve',
+      });
+      const aliceAllCode = new URL(aliceViaAll.redirectTo).searchParams.get('code')!;
+      const aliceAllTokens = await provider.exchangeToken(authHeader, {
+        grant_type: 'authorization_code',
+        code: aliceAllCode,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }) as { access_token: string };
+      expect((await provider.userInfo(aliceAllTokens.access_token)).sub).toBe(alice.user.id);
+
+      // Turn allowAllUsers off + auto-create a brand-new authorized tag by name!
+      const allUsersOff = await clients.update(adminActor, created.client.id, {
+        expectedRevision: allUsersOn.revision,
+        allowAllUsers: false,
+        authorizedTags: ['auto-oidc-tag'],
+      });
+      expect(allUsersOff.allowAllUsers).toBe(false);
+      expect(allUsersOff.authorizedTags.map((t) => t.name)).toEqual(['auto-oidc-tag']);
+      await expect(provider.userInfo(aliceAllTokens.access_token))
+        .rejects.toMatchObject({ error: 'invalid_token' });
+
+      // Deleting the client automatically prunes the now-unused `auto-oidc-tag`.
+      await clients.delete(adminActor, created.client.id);
+      const remainingTags = await database.selectFrom('iam.user_tags').select('name').execute();
+      expect(remainingTags.map((row) => row.name)).not.toContain('auto-oidc-tag');
     });
   });
 });

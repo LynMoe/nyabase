@@ -27,6 +27,7 @@ export interface OidcClientRow {
   allowed_scopes: string[];
   require_pkce: boolean;
   skip_consent: boolean;
+  allow_all_users: boolean;
   enabled: boolean;
   revision: string;
   created_by: string | null;
@@ -87,7 +88,11 @@ export class OidcClientsRepository {
     clientId: string,
     executor: OidcExecutor = this.database,
   ): Promise<OidcClientEffectiveUserDto[]> {
-    const [users, directRows, tagRows] = await Promise.all([
+    const [client, users, directRows, tagRows] = await Promise.all([
+      executor.selectFrom('iam.oidc_clients')
+        .select('allow_all_users')
+        .where('id', '=', clientId)
+        .executeTakeFirst(),
       executor.selectFrom('iam.effective_oidc_client_access as a')
         .innerJoin('iam.users as u', 'u.id', 'a.user_id')
         .select(['u.id', 'u.username', 'u.display_name', 'u.email'])
@@ -108,6 +113,7 @@ export class OidcClientsRepository {
         .orderBy('t.id')
         .execute(),
     ]);
+    const allowAllUsers = client?.allow_all_users ?? false;
     const directSet = new Set(directRows.map((row) => row.user_id));
     const tagsByUser = new Map<string, UserTagSummaryDto[]>();
     for (const row of tagRows) {
@@ -120,6 +126,7 @@ export class OidcClientsRepository {
       username: user.username,
       displayName: user.display_name,
       email: user.email,
+      viaAllUsers: allowAllUsers,
       direct: directSet.has(user.id),
       viaTags: tagsByUser.get(user.id) ?? [],
     }));
@@ -184,6 +191,7 @@ export class OidcClientsRepository {
       allowedScopes: [...row.allowed_scopes] as OidcScope[],
       requirePkce: row.require_pkce,
       skipConsent: row.skip_consent,
+      allowAllUsers: row.allow_all_users,
       enabled: row.enabled,
       revision: Number(row.revision),
       authorizedTags: tagsByClient.get(row.id) ?? [],

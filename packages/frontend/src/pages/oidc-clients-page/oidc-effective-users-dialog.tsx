@@ -4,6 +4,7 @@ import type { OidcClientDto, OidcClientEffectiveUserDto } from '@nyabase/common'
 import { api } from '../../lib/api.js';
 import { queryKeys } from '../../lib/query-keys.js';
 import { Badge } from '../../components/ui/badge.js';
+import { TagBadge } from '../../components/tags/tag-badge.js';
 import {
   Dialog,
   DialogContent,
@@ -35,9 +36,11 @@ export function OidcEffectiveUsersDialog({
             可登录「{client.name}」的生效用户
           </DialogTitle>
           <DialogDescription>
-            {client.enabled
-              ? '以下为当前通过直接授权或标签授权获得登录权限的活跃用户（实时去重）。'
-              : '该应用当前已停用，启用前任何人都无法登录。'}
+            {!client.enabled
+              ? '该应用当前已停用，启用前任何人都无法登录。'
+              : client.allowAllUsers
+                ? '该应用已开启「允许所有活跃用户登录」，当前所有启用状态的平台用户均可登录。'
+                : '以下为当前通过直接授权或标签授权获得登录权限的活跃用户（实时去重）。'}
           </DialogDescription>
         </DialogHeader>
         <QueryView
@@ -69,13 +72,14 @@ export function OidcEffectiveUsersDialog({
                       <TableCell className="text-muted-foreground">{user.email ?? '—'}</TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
+                          {user.viaAllUsers ? (
+                            <Badge variant="info" className="text-xs font-normal">全部用户</Badge>
+                          ) : null}
                           {user.direct ? (
                             <Badge variant="outline" className="text-xs font-normal">直接授权</Badge>
                           ) : null}
                           {user.viaTags.map((tag) => (
-                            <Badge key={tag.id} variant="secondary" className="text-xs font-normal">
-                              标签: {tag.name}
-                            </Badge>
+                            <TagBadge key={tag.id} name={tag.name} prefix="标签: " className="px-1.5 py-0" />
                           ))}
                         </div>
                       </TableCell>

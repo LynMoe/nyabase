@@ -8,8 +8,12 @@ import {
   userEmailProblem,
   userTagNameProblem,
   zCreateOidcClientRequest,
+  zCreateUserRequest,
   zOptionalUserEmail,
+  zUpdateOidcClientRequest,
+  zUpdateUserRequest,
   zUserTagName,
+  zUserTagNames,
 } from '../index.js';
 
 describe('user email validation', () => {
@@ -101,7 +105,38 @@ describe('OIDC URL and client schema validation', () => {
       allowedScopes: [OidcScope.OpenId, OidcScope.Profile, OidcScope.Email, OidcScope.Groups],
     });
     expect(parsed.clientType).toBe(OidcClientType.Confidential);
-    expect(parsed.authorizedTagIds).toEqual([]);
+    expect(parsed.allowAllUsers).toBe(false);
+    expect(parsed.authorizedTagIds).toBeUndefined();
+    expect(parsed.authorizedTags).toBeUndefined();
     expect(parsed.authorizedUserIds).toEqual([]);
+
+    expect(zCreateOidcClientRequest.parse({
+      name: 'Open App',
+      redirectUris: ['https://open.example.org/cb'],
+      allowAllUsers: true,
+      authorizedTags: ['博士', '硕士'],
+    })).toMatchObject({ allowAllUsers: true, authorizedTags: ['博士', '硕士'] });
+
+    expect(zUpdateOidcClientRequest.safeParse({
+      expectedRevision: 1,
+      allowAllUsers: true,
+    }).success).toBe(true);
+
+    expect(zCreateOidcClientRequest.safeParse({
+      name: 'Both Tag Styles',
+      redirectUris: ['https://app.example.org/cb'],
+      authorizedTags: ['博士'],
+      authorizedTagIds: ['00000000-0000-4000-8000-000000000001'],
+    }).success).toBe(false);
+
+    expect(zUserTagNames.safeParse(['ml', 'ML']).success).toBe(false);
+    expect(zCreateUserRequest.safeParse({
+      username: 'alice',
+      password: 'password-123',
+      displayName: 'Alice',
+      tags: ['博士'],
+      tagIds: ['00000000-0000-4000-8000-000000000001'],
+    }).success).toBe(false);
+    expect(zUpdateUserRequest.safeParse({ tags: ['博士', '生物'] }).success).toBe(true);
   });
 });

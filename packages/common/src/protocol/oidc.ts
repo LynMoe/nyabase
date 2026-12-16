@@ -97,6 +97,16 @@ const zUniqueUuidList = (max: number) => z.array(z.string().regex(OIDC_UUID_RE, 
 
 export const zUserTagIds = zUniqueUuidList(MAX_TAGS_PER_USER);
 
+const zUniqueTagNameList = (max: number) => z.array(zUserTagName)
+  .max(max)
+  .refine(
+    (items) => new Set(items.map((item) => item.toLowerCase())).size === items.length,
+    'Tag list must not contain duplicate names',
+  );
+
+export const zUserTagNames = zUniqueTagNameList(MAX_TAGS_PER_USER);
+export const zOidcAuthorizedTagNames = zUniqueTagNameList(OIDC_MAX_AUTHORIZED_TAGS);
+
 export const zCreateUserTagRequest = z.object({
   name: zUserTagName,
   description: zOptionalTagDescription,
@@ -218,8 +228,10 @@ export const zCreateOidcClientRequest = z.object({
   allowedScopes: zOidcAllowedScopes.default([OidcScope.OpenId, OidcScope.Profile, OidcScope.Email]),
   requirePkce: z.boolean().optional(),
   skipConsent: z.boolean().default(false),
+  allowAllUsers: z.boolean().default(false),
   enabled: z.boolean().default(true),
-  authorizedTagIds: zUniqueUuidList(OIDC_MAX_AUTHORIZED_TAGS).default([]),
+  authorizedTagIds: zUniqueUuidList(OIDC_MAX_AUTHORIZED_TAGS).optional(),
+  authorizedTags: zOidcAuthorizedTagNames.optional(),
   authorizedUserIds: zUniqueUuidList(OIDC_MAX_AUTHORIZED_USERS).default([]),
 }).strict().superRefine((value, context) => {
   if (value.clientType === OidcClientType.Public && value.requirePkce === false) {
@@ -227,6 +239,13 @@ export const zCreateOidcClientRequest = z.object({
       code: z.ZodIssueCode.custom,
       path: ['requirePkce'],
       message: 'Public clients must require PKCE',
+    });
+  }
+  if (value.authorizedTagIds !== undefined && value.authorizedTags !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['authorizedTags'],
+      message: 'Specify either authorizedTags or authorizedTagIds, not both',
     });
   }
 });
@@ -239,21 +258,38 @@ export const zUpdateOidcClientRequest = z.object({
   allowedScopes: zOidcAllowedScopes.optional(),
   requirePkce: z.boolean().optional(),
   skipConsent: z.boolean().optional(),
+  allowAllUsers: z.boolean().optional(),
   enabled: z.boolean().optional(),
   authorizedTagIds: zUniqueUuidList(OIDC_MAX_AUTHORIZED_TAGS).optional(),
+  authorizedTags: zOidcAuthorizedTagNames.optional(),
   authorizedUserIds: zUniqueUuidList(OIDC_MAX_AUTHORIZED_USERS).optional(),
-}).strict().refine(
-  (value) => value.name !== undefined
-    || value.description !== undefined
-    || value.redirectUris !== undefined
-    || value.allowedScopes !== undefined
-    || value.requirePkce !== undefined
-    || value.skipConsent !== undefined
-    || value.enabled !== undefined
-    || value.authorizedTagIds !== undefined
-    || value.authorizedUserIds !== undefined,
-  'At least one mutable OIDC client field is required',
-);
+}).strict().superRefine((value, context) => {
+  if (value.authorizedTagIds !== undefined && value.authorizedTags !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['authorizedTags'],
+      message: 'Specify either authorizedTags or authorizedTagIds, not both',
+    });
+  }
+  if (
+    value.name === undefined
+    && value.description === undefined
+    && value.redirectUris === undefined
+    && value.allowedScopes === undefined
+    && value.requirePkce === undefined
+    && value.skipConsent === undefined
+    && value.allowAllUsers === undefined
+    && value.enabled === undefined
+    && value.authorizedTagIds === undefined
+    && value.authorizedTags === undefined
+    && value.authorizedUserIds === undefined
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'At least one mutable OIDC client field is required',
+    });
+  }
+});
 
 export const zRotateOidcClientSecretRequest = z.object({
   expectedRevision: z.number().int().positive().safe(),
@@ -302,6 +338,7 @@ export interface OidcClientDto {
   allowedScopes: OidcScope[];
   requirePkce: boolean;
   skipConsent: boolean;
+  allowAllUsers: boolean;
   enabled: boolean;
   revision: number;
   authorizedTags: UserTagSummaryDto[];
@@ -317,6 +354,7 @@ export interface OidcClientEffectiveUserDto {
   username: string;
   displayName: string;
   email: string | null;
+  viaAllUsers: boolean;
   direct: boolean;
   viaTags: UserTagSummaryDto[];
 }

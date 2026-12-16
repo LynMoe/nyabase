@@ -12,6 +12,7 @@ import { errorMessage } from '../lib/api-error.js';
 import { queryKeys } from '../lib/query-keys.js';
 import { toast } from '../hooks/use-toast.js';
 import { Badge } from '../components/ui/badge.js';
+import { TagBadge } from '../components/tags/tag-badge.js';
 import { Button } from '../components/ui/button.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table.js';
 import { ConfirmDialog } from '../components/layout/confirm-dialog.js';
@@ -232,17 +233,23 @@ function OidcClientsTable({
             <TableCell>
               <div className="space-y-1">
                 <div className="flex flex-wrap gap-1">
-                  {client.authorizedTags.map((tag) => (
-                    <Badge key={tag.id} variant="secondary" className="text-xs font-normal">{tag.name}</Badge>
-                  ))}
-                  {client.authorizedUsers.length > 0 ? (
-                    <Badge variant="outline" className="text-xs font-normal">
-                      +{client.authorizedUsers.length} 位指定用户
-                    </Badge>
-                  ) : null}
-                  {client.authorizedTags.length === 0 && client.authorizedUsers.length === 0 ? (
-                    <Badge variant="warning" className="text-xs font-normal">未授权任何人</Badge>
-                  ) : null}
+                  {client.allowAllUsers ? (
+                    <Badge variant="info" className="text-xs font-normal">所有活跃用户</Badge>
+                  ) : (
+                    <>
+                      {client.authorizedTags.map((tag) => (
+                        <TagBadge key={tag.id} name={tag.name} className="px-1.5 py-0" />
+                      ))}
+                      {client.authorizedUsers.length > 0 ? (
+                        <Badge variant="outline" className="text-xs font-normal">
+                          +{client.authorizedUsers.length} 位指定用户
+                        </Badge>
+                      ) : null}
+                      {client.authorizedTags.length === 0 && client.authorizedUsers.length === 0 ? (
+                        <Badge variant="warning" className="text-xs font-normal">未授权任何人</Badge>
+                      ) : null}
+                    </>
+                  )}
                 </div>
                 <button
                   type="button"

@@ -42,6 +42,7 @@ describe('SQL migration discovery', () => {
       { version: '000015', name: 'user-last-active' },
       { version: '000016', name: 'container-shares' },
       { version: '000017', name: 'oidc-idp' },
+      { version: '000018', name: 'oidc-allow-all-users' },
     ]);
     const [initial] = migrations;
     expect(initial.sql).toContain('CREATE TABLE iam.users');

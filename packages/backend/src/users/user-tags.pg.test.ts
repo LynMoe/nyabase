@@ -112,4 +112,38 @@ describePg('user email and user tags (PostgreSQL)', () => {
         .rejects.toBeInstanceOf(ForbiddenException);
     });
   });
+
+  it('auto-creates tags from names on user create/update and prunes them when unused', async () => {
+    await withPostgresTestDatabase(async (db) => {
+      const fx = await usersPgFixture(db, { actorRole: Role.UserAdmin });
+      const tags = new UserTagsService(db.database, fx.transactions, fx.audit as never);
+
+      // Assign brand-new tags by name directly without pre-creating tag instances.
+      await fx.users.updateUser(fx.userId, { tags: ['视觉组', 'ML-Team'] }, fx.actorId);
+      const afterAssign = await fx.users.toDto(await fx.users.findById(fx.userId), { administrative: true });
+      expect(afterAssign.tags?.map((t) => t.name)).toEqual(['ML-Team', '视觉组']);
+
+      // Creating another user with case-variant reuses the existing tag row.
+      const second = await fx.users.createUser({
+        username: 'bob2',
+        password: 'password-123',
+        displayName: 'Bob Two',
+        tags: ['ml-team'],
+      }, { actorId: fx.actorId });
+      const listed = await tags.list();
+      expect(listed.map((t) => ({ name: t.name, users: t.userCount }))).toEqual([
+        { name: 'ML-Team', users: 2 },
+        { name: '视觉组', users: 1 },
+      ]);
+
+      // Removing `视觉组` from the only user holding it automatically prunes it,
+      // while `ML-Team` stays because `bob2` still holds it.
+      await fx.users.updateUser(fx.userId, { tags: [] }, fx.actorId);
+      expect((await tags.list()).map((t) => t.name)).toEqual(['ML-Team']);
+
+      // Permanently deleting the last user holding `ML-Team` prunes `ML-Team` too.
+      await fx.users.deleteUserPermanently(testActor(fx.actorId, Role.UserAdmin), second.id);
+      expect(await tags.list()).toEqual([]);
+    });
+  });
 });

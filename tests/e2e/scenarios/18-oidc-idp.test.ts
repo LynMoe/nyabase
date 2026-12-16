@@ -150,23 +150,24 @@ describe('OIDC IdP, user email and user tags', () => {
     const alice = await h.newUser('oidc-alice');
     const bob = await h.newUser('oidc-bob');
 
-    // Create tags and assign email + tag to Alice.
+    // Assign email + tag by name directly (auto-creates the tag without pre-creating an instance!).
     const tagName = h.name('ml');
-    const tag = await h.api.post<UserTagDto>('/admin/user-tags', {
-      name: tagName,
-      description: 'ML researchers',
-    });
-    h.defer(`delete tag ${tag.name}`, async () => {
-      await h.api.delete(`/admin/user-tags/${tag.id}`);
-    });
-
     const aliceEmail = `${alice.username}@lab.example.org`;
     const aliceUpdated = await h.api.patch<UserDto>(`/users/${alice.id}`, {
       email: `  ${aliceEmail.toUpperCase()} `,
-      tagIds: [tag.id],
+      tags: [tagName],
     });
     assert.equal(aliceUpdated.email, aliceEmail);
-    assert.deepEqual(aliceUpdated.tags?.map((item) => item.id), [tag.id]);
+    assert.equal(aliceUpdated.tags?.length, 1);
+    const tag = aliceUpdated.tags![0]!;
+    assert.equal(tag.name, tagName);
+    h.defer(`delete tag ${tag.name} if still present`, async () => {
+      try {
+        await h.api.delete(`/admin/user-tags/${tag.id}`);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }
+    });
 
     // Email uniqueness across non-deleted users + refusal on self-service route.
     const emailConflict = await failure(h.api.patch(`/users/${bob.id}`, { email: aliceEmail }));
@@ -174,6 +175,7 @@ describe('OIDC IdP, user email and user tags', () => {
     assert.equal(emailConflict.code, FailureCode.UserEmailConflict);
     assert.equal(await bob.session.api.status('PATCH', `/users/${bob.id}`, { email: 'self@lab.example.org' }), 400);
     assert.equal(await bob.session.api.status('PATCH', `/users/${bob.id}`, { tagIds: [tag.id] }), 400);
+    assert.equal(await bob.session.api.status('PATCH', `/users/${bob.id}`, { tags: [tagName] }), 400);
 
     // Create confidential OIDC app with zero grants initially (deny-by-default).
     const redirectUri = 'https://grafana.example.org/login/generic_oauth';
@@ -238,12 +240,13 @@ describe('OIDC IdP, user email and user tags', () => {
       'unauthorized',
     );
 
-    // Grant access by tag (covers Alice) and by direct user (covers Bob).
+    // Grant access by tag name (covers Alice) and by direct user (covers Bob).
     const granted = await h.api.patch<OidcClientDto>(`/admin/oidc-clients/${created.client.id}`, {
       expectedRevision: created.client.revision,
-      authorizedTagIds: [tag.id],
+      authorizedTags: [tagName],
       authorizedUserIds: [bob.id],
     });
+    assert.equal(granted.allowAllUsers, false);
     assert.equal(granted.authorizedUserCount, 2);
 
     const effective = await h.api.get<OidcClientEffectiveUserDto[]>(
@@ -450,7 +453,7 @@ describe('OIDC IdP, user email and user tags', () => {
     const tokens2 = (await newSecretTokenRes.json()) as { access_token: string };
 
     // Remove tag from Alice -> UserInfo immediately returns 401 and authorize returns unauthorized.
-    await h.api.patch(`/users/${alice.id}`, { tagIds: [] });
+    await h.api.patch(`/users/${alice.id}`, { tags: [] });
     const afterUntag = await fetch(`${base}/api/oidc/userinfo`, {
       headers: { authorization: `Bearer ${tokens2.access_token}` },
     });
@@ -459,6 +462,58 @@ describe('OIDC IdP, user email and user tags', () => {
       (await alice.session.api.post<OidcAuthorizePrepareResponse>('/oidc/authorize/prepare', authParams)).kind,
       'unauthorized',
     );
+
+    // Enable allowAllUsers switch -> untagged Alice and Admin are admitted immediately!
+    const allUsersEnabled = await h.api.patch<OidcClientDto>(`/admin/oidc-clients/${created.client.id}`, {
+      expectedRevision: rotatedSecret.client.revision,
+      allowAllUsers: true,
+    });
+    assert.equal(allUsersEnabled.allowAllUsers, true);
+    assert.equal(
+      (await h.api.post<OidcAuthorizePrepareResponse>('/oidc/authorize/prepare', authParams)).kind,
+      'consent',
+    );
+    const aliceViaAllApproved = await alice.session.api.post<OidcAuthorizeDecisionResponse>(
+      '/oidc/authorize/decision',
+      { ...authParams, decision: 'approve' },
+    );
+    const aliceViaAllCode = new URL(aliceViaAllApproved.redirectTo).searchParams.get('code')!;
+    const aliceViaAllTokenRes = await fetch(`${base}/api/oidc/token`, {
+      method: 'POST',
+      headers: {
+        authorization: basicHeader(created.client.clientId, rotatedSecret.clientSecret),
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: aliceViaAllCode,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    assert.equal(aliceViaAllTokenRes.status, 200);
+    const aliceViaAllTokens = (await aliceViaAllTokenRes.json()) as { access_token: string };
+    assert.equal(
+      (await fetch(`${base}/api/oidc/userinfo`, {
+        headers: { authorization: `Bearer ${aliceViaAllTokens.access_token}` },
+      })).status,
+      200,
+    );
+
+    // Turning allowAllUsers back off + clearing tags immediately revokes Alice's token & auto-prunes tag!
+    await h.api.patch<OidcClientDto>(`/admin/oidc-clients/${created.client.id}`, {
+      expectedRevision: allUsersEnabled.revision,
+      allowAllUsers: false,
+      authorizedTags: [],
+    });
+    assert.equal(
+      (await fetch(`${base}/api/oidc/userinfo`, {
+        headers: { authorization: `Bearer ${aliceViaAllTokens.access_token}` },
+      })).status,
+      401,
+    );
+    const remainingTags = await h.api.get<UserTagDto[]>('/admin/user-tags');
+    assert.equal(remainingTags.some((entry) => entry.id === tag.id), false, 'unused tag must be auto-pruned');
 
     // Status endpoint reflects enabled IdP and active key.
     const status = await h.api.get<OidcProviderStatusDto>('/admin/oidc-clients/status');

@@ -44,6 +44,7 @@ export interface IamOidcClientTable {
   allowed_scopes: string[];
   require_pkce: Generated<boolean>;
   skip_consent: Generated<boolean>;
+  allow_all_users: Generated<boolean>;
   enabled: Generated<boolean>;
   revision: OidcBigInt;
   created_by: string | null;

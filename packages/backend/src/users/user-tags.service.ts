@@ -24,7 +24,11 @@ import { PG_DATABASE } from '../platform/persistence-pg/tokens.js';
 import { PgTransactionManager } from '../platform/persistence-pg/transaction.js';
 import { AuditService } from '../iam/audit.service.js';
 import { type Actor, requireUserId } from '../iam/actor.js';
-import { assertActorRole, lockIamPolicy } from '../iam/administration.js';
+import {
+  assertActorRole,
+  lockIamPolicy,
+  pruneUnusedTagsInTransaction,
+} from '../iam/administration.js';
 
 type Executor = Kysely<NyabaseDatabase> | Transaction<NyabaseDatabase>;
 
@@ -301,6 +305,15 @@ export async function replaceUserTagsInTransaction(
       throw new BadRequestException('One or more user tags do not exist');
     }
   }
+  const previous = await transaction.selectFrom('iam.user_tag_assignments')
+    .select('tag_id')
+    .where('user_id', '=', userId)
+    .execute();
+  const nextSet = new Set(tagIds);
+  const removedTagIds = previous
+    .map((row) => row.tag_id)
+    .filter((tagId) => !nextSet.has(tagId));
+
   await transaction.deleteFrom('iam.user_tag_assignments')
     .where('user_id', '=', userId)
     .execute();
@@ -338,6 +351,7 @@ export async function replaceUserTagsInTransaction(
         WHERE a.user_id = c.user_id AND a.client_id = c.client_id
       )
   `.execute(transaction);
+  await pruneUnusedTagsInTransaction(transaction, removedTagIds);
 }
 
 /** Clean up tag assignments and OIDC data when an account is permanently deleted. */
@@ -345,10 +359,14 @@ export async function deleteUserOidcDataInTransaction(
   transaction: Transaction<NyabaseDatabase>,
   userId: string,
 ): Promise<void> {
-  await transaction.deleteFrom('iam.user_tag_assignments').where('user_id', '=', userId).execute();
+  const removed = await transaction.deleteFrom('iam.user_tag_assignments')
+    .where('user_id', '=', userId)
+    .returning('tag_id')
+    .execute();
   await transaction.deleteFrom('iam.oidc_client_user_grants').where('user_id', '=', userId).execute();
   await transaction.deleteFrom('iam.oidc_consents').where('user_id', '=', userId).execute();
   await transaction.deleteFrom('iam.oidc_authorization_codes').where('user_id', '=', userId).execute();
   await transaction.deleteFrom('iam.oidc_access_tokens').where('user_id', '=', userId).execute();
   await transaction.deleteFrom('iam.oidc_refresh_tokens').where('user_id', '=', userId).execute();
+  await pruneUnusedTagsInTransaction(transaction, removed.map((row) => row.tag_id));
 }

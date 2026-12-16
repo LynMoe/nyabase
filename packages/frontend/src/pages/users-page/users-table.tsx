@@ -8,6 +8,7 @@ import {
   type UserServerDto,
 } from '@nyabase/common';
 import { StatusBadge } from '../../components/layout/status-badge.js';
+import { TagBadge } from '../../components/tags/tag-badge.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Hint } from '../../components/ui/hint.js';
 import {
@@ -167,9 +168,7 @@ export function UsersTable({
             <TableCell className="whitespace-normal py-2">
               <div className="flex max-w-[14rem] flex-wrap gap-1">
                 {(user.tags ?? []).map((tag) => (
-                  <Badge key={tag.id} variant="secondary" className="px-1.5 py-0 text-xs font-normal">
-                    {tag.name}
-                  </Badge>
+                  <TagBadge key={tag.id} name={tag.name} className="px-1.5 py-0" />
                 ))}
               </div>
             </TableCell>

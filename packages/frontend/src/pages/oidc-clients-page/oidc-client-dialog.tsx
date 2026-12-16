@@ -4,6 +4,7 @@ import { Copy } from 'lucide-react';
 import {
   type CreateOidcClientRequest,
   type CreateOidcClientResponse,
+  OIDC_MAX_AUTHORIZED_TAGS,
   OIDC_SCOPES,
   type OidcClientDto,
   OidcClientType,
@@ -32,7 +33,7 @@ import { Input } from '../../components/ui/input.js';
 import { Switch } from '../../components/ui/switch.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { FormField, SelectField } from '../../components/layout/form-field.js';
-import { UserTagSelector, useUserTagsQuery } from '../users-page/user-tags-panel.js';
+import { UserTagInput, useUserTagsQuery } from '../../components/tags/user-tag-input.js';
 
 interface CatalogUser {
   id: string;
@@ -111,8 +112,9 @@ interface ClientFormState {
   allowedScopes: OidcScope[];
   requirePkce: boolean;
   skipConsent: boolean;
+  allowAllUsers: boolean;
   enabled: boolean;
-  authorizedTagIds: string[];
+  authorizedTags: string[];
   authorizedUserIds: string[];
 }
 
@@ -126,8 +128,9 @@ function initialForm(client?: OidcClientDto): ClientFormState {
     allowedScopes: client?.allowedScopes ?? [OidcScope.OpenId, OidcScope.Profile, OidcScope.Email],
     requirePkce: client?.requirePkce ?? false,
     skipConsent: client?.skipConsent ?? false,
+    allowAllUsers: client?.allowAllUsers ?? false,
     enabled: client?.enabled ?? true,
-    authorizedTagIds: client?.authorizedTags.map((tag) => tag.id) ?? [],
+    authorizedTags: client?.authorizedTags.map((tag) => tag.name) ?? [],
     authorizedUserIds: client?.authorizedUsers.map((user) => user.id) ?? [],
   };
 }
@@ -168,8 +171,9 @@ export function OidcClientEditorDialog({
           allowedScopes: form.allowedScopes,
           requirePkce: client.clientType === OidcClientType.Public ? true : form.requirePkce,
           skipConsent: form.skipConsent,
+          allowAllUsers: form.allowAllUsers,
           enabled: form.enabled,
-          authorizedTagIds: form.authorizedTagIds,
+          authorizedTags: form.authorizedTags,
           authorizedUserIds: form.authorizedUserIds,
         });
         if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '请检查应用配置');
@@ -185,8 +189,9 @@ export function OidcClientEditorDialog({
         allowedScopes: form.allowedScopes,
         requirePkce: form.clientType === OidcClientType.Public ? true : form.requirePkce,
         skipConsent: form.skipConsent,
+        allowAllUsers: form.allowAllUsers,
         enabled: form.enabled,
-        authorizedTagIds: form.authorizedTagIds,
+        authorizedTags: form.authorizedTags,
         authorizedUserIds: form.authorizedUserIds,
       });
       if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '请检查应用配置');
@@ -211,7 +216,7 @@ export function OidcClientEditorDialog({
         <DialogHeader>
           <DialogTitle>{isEdit ? `编辑「${client?.name}」` : '添加 OIDC 应用'}</DialogTitle>
           <DialogDescription>
-            应用默认拒绝所有人登录；只有被「授权标签」或「授权用户」覆盖的活跃用户才能登录。
+            应用默认拒绝所有人登录；可开启「允许所有活跃用户登录」，或通过「授权标签」与「授权用户」精细控制。
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -219,9 +224,11 @@ export function OidcClientEditorDialog({
           <OidcClientAccessFields
             tags={tags}
             users={catalogUsers}
-            authorizedTagIds={form.authorizedTagIds}
+            allowAllUsers={form.allowAllUsers}
+            authorizedTags={form.authorizedTags}
             authorizedUserIds={form.authorizedUserIds}
-            onChangeTags={(authorizedTagIds) => patchForm({ authorizedTagIds })}
+            onChangeAllowAllUsers={(allowAllUsers) => patchForm({ allowAllUsers })}
+            onChangeTags={(authorizedTags) => patchForm({ authorizedTags })}
             onChangeUsers={(authorizedUserIds) => patchForm({ authorizedUserIds })}
           />
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -359,16 +366,20 @@ function OidcClientBasicFields({
 function OidcClientAccessFields({
   tags,
   users,
-  authorizedTagIds,
+  allowAllUsers,
+  authorizedTags,
   authorizedUserIds,
+  onChangeAllowAllUsers,
   onChangeTags,
   onChangeUsers,
 }: {
   tags: UserTagDto[];
   users: CatalogUser[];
-  authorizedTagIds: string[];
+  allowAllUsers: boolean;
+  authorizedTags: string[];
   authorizedUserIds: string[];
-  onChangeTags: (ids: string[]) => void;
+  onChangeAllowAllUsers: (next: boolean) => void;
+  onChangeTags: (names: string[]) => void;
   onChangeUsers: (ids: string[]) => void;
 }) {
   const [userSearch, setUserSearch] = useState('');
@@ -387,40 +398,65 @@ function OidcClientAccessFields({
   };
   return (
     <div className="space-y-3 border-t border-border pt-3">
-      <FormField
-        id="oidc-auth-tags"
-        label={`按标签授权（已选 ${authorizedTagIds.length}）`}
-        hint="用户管理员可为普通用户增删标签；若需严格限定仅特定人员可登录，请仅用下方「按用户授权」"
-      >
-        <UserTagSelector tags={tags} selectedIds={authorizedTagIds} onChange={onChangeTags} />
-      </FormField>
-      <FormField id="oidc-auth-users" label={`按用户直接授权（已选 ${authorizedUserIds.length}）`}>
-        <div className="space-y-2">
-          <Input
-            value={userSearch}
-            onChange={(e) => setUserSearch(e.target.value)}
-            placeholder="搜索用户名或显示名..."
-            className="h-8 text-xs"
-          />
-          <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-            {filteredUsers.length === 0 ? (
-              <p className="py-2 text-center text-xs text-muted-foreground">没有匹配的用户</p>
-            ) : filteredUsers.map((u) => (
-              <label
-                key={u.id}
-                className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Checkbox checked={selectedUsers.has(u.id)} onCheckedChange={() => toggleUser(u.id)} />
-                  <span className="truncate font-medium">{u.displayName}</span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">@{u.username}</span>
-                </span>
-                {u.status !== 'active' ? <span className="text-xs text-muted-foreground">已停用</span> : null}
-              </label>
-            ))}
-          </div>
+      <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/20 p-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">允许所有活跃用户登录</p>
+          <p className="text-xs text-muted-foreground">
+            开启后，平台上所有启用状态的账号均可登录此应用，无需单独配置标签或用户授权。
+          </p>
         </div>
-      </FormField>
+        <Switch checked={allowAllUsers} onCheckedChange={onChangeAllowAllUsers} />
+      </div>
+      {allowAllUsers ? (
+        <p className="rounded-md border border-info/30 bg-info/10 px-3 py-2 text-xs text-info">
+          当前已对全部活跃用户开放登录（停用账号仍被拒绝）。
+          {authorizedTags.length > 0 || authorizedUserIds.length > 0
+            ? '下方已保留原有标签/用户配置，关闭此开关后将恢复仅按授权列表准入。'
+            : ''}
+        </p>
+      ) : (
+        <>
+          <FormField
+            id="oidc-auth-tags"
+            label={`按标签授权（已选 ${authorizedTags.length}）`}
+            hint="可直接输入新标签名回车新增；若需严格限定仅特定人员可登录，请仅用下方「按用户授权」"
+          >
+            <UserTagInput
+              suggestions={tags}
+              value={authorizedTags}
+              onChange={onChangeTags}
+              maxTags={OIDC_MAX_AUTHORIZED_TAGS}
+            />
+          </FormField>
+          <FormField id="oidc-auth-users" label={`按用户直接授权（已选 ${authorizedUserIds.length}）`}>
+            <div className="space-y-2">
+              <Input
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="搜索用户名或显示名..."
+                className="h-8 text-xs"
+              />
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+                {filteredUsers.length === 0 ? (
+                  <p className="py-2 text-center text-xs text-muted-foreground">没有匹配的用户</p>
+                ) : filteredUsers.map((u) => (
+                  <label
+                    key={u.id}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted/50"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Checkbox checked={selectedUsers.has(u.id)} onCheckedChange={() => toggleUser(u.id)} />
+                      <span className="truncate font-medium">{u.displayName}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">@{u.username}</span>
+                    </span>
+                    {u.status !== 'active' ? <span className="text-xs text-muted-foreground">已停用</span> : null}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </FormField>
+        </>
+      )}
     </div>
   );
 }

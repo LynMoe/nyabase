@@ -4,7 +4,8 @@ import { MAX_USER_NOTE_LENGTH, Role, type UpdateUserRequest, type UserDto, UserS
 import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CanonicalGrantPanel } from '../../components/grants/canonical-grant-panel.js';
-import { Badge } from '../../components/ui/badge.js';
+import { TagBadge } from '../../components/tags/tag-badge.js';
+import { UserTagInput, useUserTagsQuery } from '../../components/tags/user-tag-input.js';
 import { Button } from '../../components/ui/button.js';
 import { Field, FieldGrid, FormField, SelectField } from '../../components/layout/form-field.js';
 import { SectionCard } from '../../components/layout/section-card.js';
@@ -32,7 +33,6 @@ import { queryKeys } from '../../lib/query-keys.js';
 import { copyOneTimeSecret, generateOneTimePassword } from '../../lib/one-time-secret.js';
 import { toast } from '../../hooks/use-toast.js';
 import { useAuthStore } from '../../store/auth.js';
-import { UserTagSelector, useUserTagsQuery } from '../users-page/user-tags-panel.js';
 
 /** One page: who the user is (with the administrators' note), then their grants. */
 export function UserDetailSections({ user }: { user: UserDto }) {
@@ -89,7 +89,7 @@ function UserIdentityCard({ user }: { user: UserDto }) {
               value={user.tags.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {user.tags.map((tag) => (
-                    <Badge key={tag.id} variant="secondary" className="font-normal">{tag.name}</Badge>
+                    <TagBadge key={tag.id} name={tag.name} />
                   ))}
                 </div>
               ) : '—'}
@@ -114,8 +114,8 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
   const [role, setRole] = useState<Role>(user.role);
   const [email, setEmail] = useState(user.email ?? '');
   const [note, setNote] = useState(user.note ?? '');
-  const initialTagIds = (user.tags ?? []).map((tag) => tag.id);
-  const [tagIds, setTagIds] = useState<string[]>(initialTagIds);
+  const initialTagNames = (user.tags ?? []).map((tag) => tag.name);
+  const [selectedTags, setSelectedTags] = useState<string[]>(initialTagNames);
   // Your own record goes through self-service, which leaves admin fields alone; only an admin edits themselves administratively.
   const viewer = useAuthStore((state) => state.user);
   const canEditAdminFields = user.id !== viewer?.id || viewer?.role === Role.Admin;
@@ -132,9 +132,10 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
     if (canEditAdminFields && nextEmail !== (user.email ?? null)) body.email = nextEmail;
     const nextNote = note.trim() || null;
     if (canEditAdminFields && nextNote !== (user.note ?? null)) body.note = nextNote;
-    const prevSet = new Set(initialTagIds);
-    const tagsChanged = tagIds.length !== prevSet.size || tagIds.some((id) => !prevSet.has(id));
-    if (canEditAdminFields && tagsChanged) body.tagIds = tagIds;
+    const prevSet = new Set(initialTagNames.map((name) => name.toLowerCase()));
+    const tagsChanged = selectedTags.length !== prevSet.size
+      || selectedTags.some((name) => !prevSet.has(name.toLowerCase()));
+    if (canEditAdminFields && tagsChanged) body.tags = selectedTags;
     if (Object.keys(body).length === 0) {
       toast({ title: '没有需要保存的更改' });
       return;
@@ -178,8 +179,8 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
           hint={roleAvailability.reason ?? undefined}
         />
         {canEditAdminFields ? (
-          <FormField id="user-tags" label="标签">
-            <UserTagSelector tags={tags} selectedIds={tagIds} onChange={setTagIds} />
+          <FormField id="user-tags" label="标签" hint="输入新标签名回车即可自动创建，移除未使用的标签后自动清理">
+            <UserTagInput suggestions={tags} value={selectedTags} onChange={setSelectedTags} />
           </FormField>
         ) : null}
         {canEditAdminFields ? (
@@ -309,6 +310,7 @@ export function useUserPatch(id: string) {
         || body.note !== undefined
         || body.email !== undefined
         || body.tagIds !== undefined
+        || body.tags !== undefined
       ) toast({ title: '用户已更新' });
     },
     onError: (error) => toast({ title: '更新用户失败', description: errorMessage(error), variant: 'destructive' }),
@@ -331,6 +333,8 @@ export function UserHeaderActions({ user }: { user: UserDto }) {
       toast({ title: '用户已删除' });
       setDeleteOpen(false);
       void queryClient.invalidateQueries({ queryKey: queryKeys.users.admin });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userTags });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.oidc.clients });
       void navigate({ to: '/users' });
     },
     onError: (error) => toast({ title: '删除用户失败', description: errorMessage(error), variant: 'destructive' }),

@@ -79,9 +79,10 @@ export class UsersController {
         || dto.note !== undefined
         || dto.email !== undefined
         || dto.tagIds !== undefined
+        || dto.tags !== undefined
       ) {
         throw new BadRequestException(
-          'status, role, note, email and tagIds cannot be changed through the self-service route',
+          'status, role, note, email, tags and tagIds cannot be changed through the self-service route',
         );
       }
       const user = await this.usersService.updateSelf(id, dto, dto.currentPassword);
@@ -166,6 +167,7 @@ export class UsersController {
       note?: unknown;
       email?: unknown;
       tagIds?: unknown;
+      tags?: unknown;
       password?: unknown;
       currentPassword?: unknown;
     },
@@ -175,6 +177,7 @@ export class UsersController {
       || dto.note !== undefined
       || dto.email !== undefined
       || dto.tagIds !== undefined
+      || dto.tags !== undefined
       || (dto.currentPassword === undefined
         && (dto.status !== undefined || dto.password !== undefined));
     return !(administratorShaped && hasRole(actor, Role.Admin));

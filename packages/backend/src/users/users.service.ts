@@ -34,6 +34,7 @@ import {
   assertNotLastAdministrator,
   hasActiveAdministrator,
   lockIamPolicy,
+  resolveOrCreateTagIdsByNames,
 } from '../iam/administration.js';
 import { afterCommit } from '../platform/post-commit.js';
 import { requireUserId } from '../iam/actor.js';
@@ -89,6 +90,7 @@ export class UsersService {
       role?: Role;
       note?: string | null;
       tagIds?: string[];
+      tags?: string[];
     },
     options: CreateUserOptions = {},
   ): Promise<IamUser> {
@@ -167,8 +169,11 @@ export class UsersService {
         updated_at: now,
       }).returningAll().executeTakeFirstOrThrow();
       const user = this.toUser(inserted);
-      if (dto.tagIds && dto.tagIds.length > 0) {
-        await replaceUserTagsInTransaction(transaction, user.id, dto.tagIds);
+      const resolvedTagIds = dto.tags !== undefined
+        ? await resolveOrCreateTagIdsByNames(transaction, dto.tags, this.auditService, options.actorId)
+        : (dto.tagIds ?? []);
+      if (resolvedTagIds.length > 0) {
+        await replaceUserTagsInTransaction(transaction, user.id, resolvedTagIds);
       }
       if (options.actorId !== undefined) {
         await this.auditService.append(
@@ -183,7 +188,7 @@ export class UsersService {
             role: user.role,
             emailSet: user.email !== null,
             noteSet: user.note !== null,
-            tagCount: dto.tagIds?.length ?? 0,
+            tagCount: resolvedTagIds.length,
           },
         );
       }
@@ -283,6 +288,7 @@ export class UsersService {
       role?: Role;
       note?: string | null;
       tagIds?: string[];
+      tags?: string[];
     },
     actorId?: string,
   ): Promise<IamUser> {
@@ -299,6 +305,10 @@ export class UsersService {
     let statusChanged = false;
     const saved = await this.transactions.run(async (transaction) => {
       statusChanged = false;
+      const updatingTags = dto.tags !== undefined || dto.tagIds !== undefined;
+      if (actorId || updatingTags || email !== undefined || dto.status !== undefined || dto.role !== undefined) {
+        await lockIamPolicy(transaction);
+      }
       const user = await transaction.selectFrom('iam.users')
         .selectAll()
         .where('id', '=', id)
@@ -368,8 +378,11 @@ export class UsersService {
         ...(securityChanged ? { auth_version: user.auth_version + 1 } : {}),
         updated_at: new Date(),
       }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
-      if (dto.tagIds !== undefined) {
-        await replaceUserTagsInTransaction(transaction, id, dto.tagIds);
+      if (updatingTags) {
+        const resolvedTagIds = dto.tags !== undefined
+          ? await resolveOrCreateTagIdsByNames(transaction, dto.tags, this.auditService, actorId)
+          : (dto.tagIds ?? []);
+        await replaceUserTagsInTransaction(transaction, id, resolvedTagIds);
       }
       if (dto.status !== undefined && dto.status !== user.status) {
         afterCommit(transaction, () => this.changes.notify());
@@ -388,7 +401,7 @@ export class UsersService {
             emailChanged: dto.email !== undefined,
             passwordChanged: dto.password !== undefined,
             noteChanged: dto.note !== undefined,
-            tagsChanged: dto.tagIds !== undefined,
+            tagsChanged: updatingTags,
             status: dto.status,
             role: dto.role,
           },

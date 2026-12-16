@@ -20,7 +20,7 @@ import { queryKeys } from '../../lib/query-keys.js';
 import { toast } from '../../hooks/use-toast.js';
 import { copyOneTimeSecret, generateOneTimePassword } from '../../lib/one-time-secret.js';
 import { useHasRole } from '../../lib/use-role.js';
-import { UserTagSelector, useUserTagsQuery } from './user-tags-panel.js';
+import { UserTagInput, useUserTagsQuery } from '../../components/tags/user-tag-input.js';
 
 const EMPTY_FORM = {
   username: '',
@@ -29,7 +29,7 @@ const EMPTY_FORM = {
   password: '',
   note: '',
   role: Role.User as Role,
-  tagIds: [] as string[],
+  tags: [] as string[],
 };
 
 /** The initial password: typed, or generated (and then shown so it can be checked). */
@@ -138,10 +138,13 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
   });
   const submit = () => {
     const parsed = zCreateUserRequest.safeParse({
-      ...form,
+      username: form.username,
+      displayName: form.displayName,
+      password: form.password,
+      role: form.role,
       email: form.email.trim() || null,
       note: form.note || null,
-      tagIds: form.tagIds.length > 0 ? form.tagIds : undefined,
+      tags: form.tags.length > 0 ? form.tags : undefined,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? '请检查用户信息');
@@ -213,15 +216,13 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                 shown={showPassword}
                 onShownChange={setShowPassword}
               />
-              {tags.length > 0 ? (
-                <FormField id="new-user-tags" label="标签（可选）">
-                  <UserTagSelector
-                    tags={tags}
-                    selectedIds={form.tagIds}
-                    onChange={(tagIds) => setForm((current) => ({ ...current, tagIds }))}
-                  />
-                </FormField>
-              ) : null}
+              <FormField id="new-user-tags" label="标签（可选）" hint="输入新标签名回车即可自动创建，无需预先新建">
+                <UserTagInput
+                  suggestions={tags}
+                  value={form.tags}
+                  onChange={(nextTags) => setForm((current) => ({ ...current, tags: nextTags }))}
+                />
+              </FormField>
               <FormField id="new-user-note" label="备注（可选）" hint="仅管理员可见">
                 <Textarea
                   id="new-user-note"
