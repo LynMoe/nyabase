@@ -41,6 +41,8 @@ const RELEASED_MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
   '000016_container-shares': 'b23738203a488a5e6d8ebfc5eea35b63fe1b3c995cf7adfc0b4204419bb3fb80',
   // Deployed to production on 2026-12-16 with a8b84cf.
   '000017_oidc-idp': '9219ab1f82c2f0935656a13b508fb76d6d676308b45391946d08e2442461084c',
+  // Deployed to production on 2026-12-16 with e8333f4.
+  '000018_oidc-allow-all-users': '071a91d5e97d0a6ac428dd537f46886d2a78c70420bfefc4999377ac7d586e96',
 };
 
 describe('released SQL migrations', () => {
