@@ -6,6 +6,11 @@ describe('sanitizeInternalRedirect', () => {
     expect(sanitizeInternalRedirect('/users/u-1?tab=grants#image')).toBe('/users/u-1?tab=grants#image');
   });
 
+  it('preserves OIDC authorize URLs whose query carries percent-encoded sequences like %25', () => {
+    const oidc = '/oidc/authorize?client_id=nyac_1&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=a%2520b';
+    expect(sanitizeInternalRedirect(oidc)).toBe(oidc);
+  });
+
   it.each([
     'https://evil.example/steal',
     '//evil.example/steal',

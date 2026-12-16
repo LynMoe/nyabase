@@ -262,9 +262,12 @@ export function sanitizeInternalRedirect(value: unknown, fallback = '/'): string
   if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\')) return fallback;
   if (/\p{Cc}/u.test(candidate)) return fallback;
   try {
-    let decoded = candidate;
-    for (let index = 0; index < 2; index += 1) decoded = decodeURIComponent(decoded);
-    if (decoded.startsWith('//') || decoded.includes('\\')) return fallback;
+    // Only decode the path segment when checking protocol-relative/backslash tricks:
+    // query strings (such as OIDC `state` or `redirect_uri`) may validly carry `%25`.
+    const pathEnd = candidate.search(/[?#]/);
+    let decodedPath = pathEnd === -1 ? candidate : candidate.slice(0, pathEnd);
+    for (let index = 0; index < 2; index += 1) decodedPath = decodeURIComponent(decodedPath);
+    if (decodedPath.startsWith('//') || decodedPath.includes('\\')) return fallback;
     const parsed = new URL(candidate, INTERNAL_ORIGIN);
     // Dot segments can collapse `/.//host` into the protocol-relative `//host`.
     if (parsed.origin !== INTERNAL_ORIGIN || parsed.pathname.startsWith('//')) return fallback;

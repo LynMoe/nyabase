@@ -20,8 +20,17 @@ import { queryKeys } from '../../lib/query-keys.js';
 import { toast } from '../../hooks/use-toast.js';
 import { copyOneTimeSecret, generateOneTimePassword } from '../../lib/one-time-secret.js';
 import { useHasRole } from '../../lib/use-role.js';
+import { UserTagSelector, useUserTagsQuery } from './user-tags-panel.js';
 
-const EMPTY_FORM = { username: '', displayName: '', password: '', note: '', role: Role.User as Role };
+const EMPTY_FORM = {
+  username: '',
+  displayName: '',
+  email: '',
+  password: '',
+  note: '',
+  role: Role.User as Role,
+  tagIds: [] as string[],
+};
 
 /** The initial password: typed, or generated (and then shown so it can be checked). */
 function InitialPasswordField({
@@ -72,10 +81,44 @@ function InitialPasswordField({
   );
 }
 
+function CreatedUserCredentialsView({
+  creds,
+  onCopy,
+  onClose,
+}: {
+  creds: { username: string; password: string };
+  onCopy: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>用户已创建</DialogTitle>
+        <DialogDescription>关闭后无法再次查看。</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+        <div>
+          <p className="text-xs text-muted-foreground">用户名</p>
+          <p className="font-mono text-sm">{creds.username}</p>
+        </div>
+        <div>
+          <p className="text-xs text-muted-foreground">初始密码（仅此一次）</p>
+          <p className="break-all font-mono text-sm">{creds.password}</p>
+        </div>
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={onCopy}><Copy className="h-4 w-4" />复制密码</Button>
+        <Button onClick={onClose}>我已保存，关闭</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
   // Only an admin hands out a role above user; user admins create plain users.
   const canChooseRole = useHasRole(Role.Admin);
+  const tags = useUserTagsQuery(open).data ?? [];
   const [form, setForm] = useState(EMPTY_FORM);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +128,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
     onSuccess: (_user, variables) => {
       toast({ title: '用户已创建' });
       void queryClient.invalidateQueries({ queryKey: queryKeys.users.admin });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userTags });
       setCreatedCreds({ username: variables.username, password: variables.password });
       setForm(EMPTY_FORM);
       setShowPassword(false);
@@ -93,14 +137,19 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
     onError: (mutationError) => setError(errorMessage(mutationError)),
   });
   const submit = () => {
-    const parsed = zCreateUserRequest.safeParse({ ...form, note: form.note || null });
+    const parsed = zCreateUserRequest.safeParse({
+      ...form,
+      email: form.email.trim() || null,
+      note: form.note || null,
+      tagIds: form.tagIds.length > 0 ? form.tagIds : undefined,
+    });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? '请检查用户信息');
       return;
     }
     create.mutate(parsed.data);
   };
-  const update = (key: 'username' | 'displayName' | 'password' | 'note', value: string) => {
+  const update = (key: 'username' | 'displayName' | 'email' | 'password' | 'note', value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
     setError(null);
   };
@@ -126,30 +175,11 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         {createdCreds ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>用户已创建</DialogTitle>
-              <DialogDescription>
-                关闭后无法再次查看。
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3 rounded-md border bg-muted/30 p-3">
-              <div>
-                <p className="text-xs text-muted-foreground">用户名</p>
-                <p className="font-mono text-sm">{createdCreds.username}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">初始密码（仅此一次）</p>
-                <p className="break-all font-mono text-sm">{createdCreds.password}</p>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => { void copyPassword(); }}>
-                <Copy className="h-4 w-4" />复制密码
-              </Button>
-              <Button onClick={() => handleOpenChange(false)}>我已保存，关闭</Button>
-            </DialogFooter>
-          </>
+          <CreatedUserCredentialsView
+            creds={createdCreds}
+            onCopy={() => { void copyPassword(); }}
+            onClose={() => handleOpenChange(false)}
+          />
         ) : (
           <>
             <DialogHeader>
@@ -168,12 +198,30 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                   </FormField>
                 );
               })}
+              <FormField id="new-user-email" label="邮箱（可选）" hint="用于 OIDC 身份声明，全局唯一">
+                <Input
+                  id="new-user-email"
+                  type="email"
+                  value={form.email}
+                  onChange={(event) => update('email', event.target.value)}
+                  placeholder="user@example.com"
+                />
+              </FormField>
               <InitialPasswordField
                 value={form.password}
                 onChange={(value) => update('password', value)}
                 shown={showPassword}
                 onShownChange={setShowPassword}
               />
+              {tags.length > 0 ? (
+                <FormField id="new-user-tags" label="标签（可选）">
+                  <UserTagSelector
+                    tags={tags}
+                    selectedIds={form.tagIds}
+                    onChange={(tagIds) => setForm((current) => ({ ...current, tagIds }))}
+                  />
+                </FormField>
+              ) : null}
               <FormField id="new-user-note" label="备注（可选）" hint="仅管理员可见">
                 <Textarea
                   id="new-user-note"

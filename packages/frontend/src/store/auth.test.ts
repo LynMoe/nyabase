@@ -6,6 +6,7 @@ const user: UserDto = {
   id: 'u1',
   username: 'one',
   displayName: 'One',
+  email: null,
   status: UserStatus.Active,
   createdAt: '2026-01-01T00:00:00.000Z',
   role: Role.User,

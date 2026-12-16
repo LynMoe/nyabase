@@ -24,6 +24,8 @@ import { Route as ImagesIndexRouteImport } from './routes/images/index'
 import { Route as ImagesIdRouteImport } from './routes/images/$id'
 import { Route as InspectionIndexRouteImport } from './routes/inspection/index'
 import { Route as NetworkIndexRouteImport } from './routes/network/index'
+import { Route as OidcClientsIndexRouteImport } from './routes/oidc-clients/index'
+import { Route as OidcAuthorizeRouteImport } from './routes/oidc/authorize'
 import { Route as OpsIndexRouteImport } from './routes/ops/index'
 import { Route as QuotaIndexRouteImport } from './routes/quota/index'
 import { Route as ServersIndexRouteImport } from './routes/servers/index'
@@ -124,6 +126,16 @@ const InspectionIndexRoute = InspectionIndexRouteImport.update({
 const NetworkIndexRoute = NetworkIndexRouteImport.update({
   id: '/network/',
   path: '/network/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OidcClientsIndexRoute = OidcClientsIndexRouteImport.update({
+  id: '/oidc-clients/',
+  path: '/oidc-clients/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OidcAuthorizeRoute = OidcAuthorizeRouteImport.update({
+  id: '/oidc/authorize',
+  path: '/oidc/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OpsIndexRoute = OpsIndexRouteImport.update({
@@ -265,6 +277,7 @@ export interface FileRoutesByFullPath {
   '/container-scripts/$scriptId': typeof ContainerScriptsScriptIdRoute
   '/containers/$containerId': typeof ContainersContainerIdRoute
   '/images/$id': typeof ImagesIdRoute
+  '/oidc/authorize': typeof OidcAuthorizeRoute
   '/servers/$id': typeof ServersIdRoute
   '/servers/usage': typeof ServersUsageRoute
   '/shared-backends/$id': typeof SharedBackendsIdRoute
@@ -278,6 +291,7 @@ export interface FileRoutesByFullPath {
   '/images/': typeof ImagesIndexRoute
   '/inspection/': typeof InspectionIndexRoute
   '/network/': typeof NetworkIndexRoute
+  '/oidc-clients/': typeof OidcClientsIndexRoute
   '/ops/': typeof OpsIndexRoute
   '/quota/': typeof QuotaIndexRoute
   '/servers/': typeof ServersIndexRoute
@@ -307,6 +321,7 @@ export interface FileRoutesByTo {
   '/container-scripts/$scriptId': typeof ContainerScriptsScriptIdRoute
   '/containers/$containerId': typeof ContainersContainerIdRoute
   '/images/$id': typeof ImagesIdRoute
+  '/oidc/authorize': typeof OidcAuthorizeRoute
   '/servers/$id': typeof ServersIdRoute
   '/servers/usage': typeof ServersUsageRoute
   '/shared-backends/$id': typeof SharedBackendsIdRoute
@@ -320,6 +335,7 @@ export interface FileRoutesByTo {
   '/images': typeof ImagesIndexRoute
   '/inspection': typeof InspectionIndexRoute
   '/network': typeof NetworkIndexRoute
+  '/oidc-clients': typeof OidcClientsIndexRoute
   '/ops': typeof OpsIndexRoute
   '/quota': typeof QuotaIndexRoute
   '/servers': typeof ServersIndexRoute
@@ -350,6 +366,7 @@ export interface FileRoutesById {
   '/container-scripts/$scriptId': typeof ContainerScriptsScriptIdRoute
   '/containers/$containerId': typeof ContainersContainerIdRoute
   '/images/$id': typeof ImagesIdRoute
+  '/oidc/authorize': typeof OidcAuthorizeRoute
   '/servers/$id': typeof ServersIdRoute
   '/servers/usage': typeof ServersUsageRoute
   '/shared-backends/$id': typeof SharedBackendsIdRoute
@@ -363,6 +380,7 @@ export interface FileRoutesById {
   '/images/': typeof ImagesIndexRoute
   '/inspection/': typeof InspectionIndexRoute
   '/network/': typeof NetworkIndexRoute
+  '/oidc-clients/': typeof OidcClientsIndexRoute
   '/ops/': typeof OpsIndexRoute
   '/quota/': typeof QuotaIndexRoute
   '/servers/': typeof ServersIndexRoute
@@ -394,6 +412,7 @@ export interface FileRouteTypes {
     | '/container-scripts/$scriptId'
     | '/containers/$containerId'
     | '/images/$id'
+    | '/oidc/authorize'
     | '/servers/$id'
     | '/servers/usage'
     | '/shared-backends/$id'
@@ -407,6 +426,7 @@ export interface FileRouteTypes {
     | '/images/'
     | '/inspection/'
     | '/network/'
+    | '/oidc-clients/'
     | '/ops/'
     | '/quota/'
     | '/servers/'
@@ -436,6 +456,7 @@ export interface FileRouteTypes {
     | '/container-scripts/$scriptId'
     | '/containers/$containerId'
     | '/images/$id'
+    | '/oidc/authorize'
     | '/servers/$id'
     | '/servers/usage'
     | '/shared-backends/$id'
@@ -449,6 +470,7 @@ export interface FileRouteTypes {
     | '/images'
     | '/inspection'
     | '/network'
+    | '/oidc-clients'
     | '/ops'
     | '/quota'
     | '/servers'
@@ -478,6 +500,7 @@ export interface FileRouteTypes {
     | '/container-scripts/$scriptId'
     | '/containers/$containerId'
     | '/images/$id'
+    | '/oidc/authorize'
     | '/servers/$id'
     | '/servers/usage'
     | '/shared-backends/$id'
@@ -491,6 +514,7 @@ export interface FileRouteTypes {
     | '/images/'
     | '/inspection/'
     | '/network/'
+    | '/oidc-clients/'
     | '/ops/'
     | '/quota/'
     | '/servers/'
@@ -521,6 +545,7 @@ export interface RootRouteChildren {
   ContainerScriptsScriptIdRoute: typeof ContainerScriptsScriptIdRoute
   ContainersContainerIdRoute: typeof ContainersContainerIdRoute
   ImagesIdRoute: typeof ImagesIdRoute
+  OidcAuthorizeRoute: typeof OidcAuthorizeRoute
   ServersIdRoute: typeof ServersIdRoute
   ServersUsageRoute: typeof ServersUsageRoute
   SharedBackendsIdRoute: typeof SharedBackendsIdRoute
@@ -534,6 +559,7 @@ export interface RootRouteChildren {
   ImagesIndexRoute: typeof ImagesIndexRoute
   InspectionIndexRoute: typeof InspectionIndexRoute
   NetworkIndexRoute: typeof NetworkIndexRoute
+  OidcClientsIndexRoute: typeof OidcClientsIndexRoute
   OpsIndexRoute: typeof OpsIndexRoute
   QuotaIndexRoute: typeof QuotaIndexRoute
   ServersIndexRoute: typeof ServersIndexRoute
@@ -662,6 +688,20 @@ declare module '@tanstack/react-router' {
       path: '/network'
       fullPath: '/network/'
       preLoaderRoute: typeof NetworkIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oidc-clients/': {
+      id: '/oidc-clients/'
+      path: '/oidc-clients'
+      fullPath: '/oidc-clients/'
+      preLoaderRoute: typeof OidcClientsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oidc/authorize': {
+      id: '/oidc/authorize'
+      path: '/oidc/authorize'
+      fullPath: '/oidc/authorize'
+      preLoaderRoute: typeof OidcAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ops/': {
@@ -849,6 +889,7 @@ const rootRouteChildren: RootRouteChildren = {
   ContainerScriptsScriptIdRoute: ContainerScriptsScriptIdRoute,
   ContainersContainerIdRoute: ContainersContainerIdRoute,
   ImagesIdRoute: ImagesIdRoute,
+  OidcAuthorizeRoute: OidcAuthorizeRoute,
   ServersIdRoute: ServersIdRoute,
   ServersUsageRoute: ServersUsageRoute,
   SharedBackendsIdRoute: SharedBackendsIdRoute,
@@ -862,6 +903,7 @@ const rootRouteChildren: RootRouteChildren = {
   ImagesIndexRoute: ImagesIndexRoute,
   InspectionIndexRoute: InspectionIndexRoute,
   NetworkIndexRoute: NetworkIndexRoute,
+  OidcClientsIndexRoute: OidcClientsIndexRoute,
   OpsIndexRoute: OpsIndexRoute,
   QuotaIndexRoute: QuotaIndexRoute,
   ServersIndexRoute: ServersIndexRoute,

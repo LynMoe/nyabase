@@ -38,59 +38,29 @@ import {
 import { afterCommit } from '../platform/post-commit.js';
 import { requireUserId } from '../iam/actor.js';
 import { ContainerSshConvergenceService } from '../containers/container-ssh.js';
+import {
+  deleteUserOidcDataInTransaction,
+  loadTagsByUserIds,
+  replaceUserTagsInTransaction,
+} from './user-tags.service.js';
+import {
+  announceGeneratedAdminPassword,
+  assertUserEmailAvailable,
+  type IamUser,
+  mapUserRow,
+  MAX_LIFETIME_USERS,
+  normalizeUserDisplayName,
+  parseOptionalUserEmail,
+  pickNextUserNumericId,
+} from './users-support.js';
 
-export const MAX_LIFETIME_USERS = 4_096;
+export { MAX_LIFETIME_USERS, pickNextUserNumericId, type IamUser };
+
 /** Matches `searchDirectory` returns at most. */
 const USER_DIRECTORY_LIMIT = 20;
 
-/** Lowest free id in 1..=4096 (ids of deleted users stay occupied, so they are never reused). */
-export function pickNextUserNumericId(used: Iterable<number>): number | null {
-  const occupied = new Set<number>();
-  for (const id of used) occupied.add(Number(id));
-  for (let id = 1; id <= MAX_LIFETIME_USERS; id += 1) {
-    if (!occupied.has(id)) return id;
-  }
-  return null;
-}
-
 interface CreateUserOptions {
   actorId?: string | null;
-}
-
-export interface IamUser {
-  id: string;
-  numericId: number;
-  username: string;
-  passwordHash: string;
-  displayName: string;
-  status: UserStatus;
-  authVersion: number;
-  role: Role;
-  note: string | null;
-  mustChangePassword: boolean;
-  lastLoginAt: Date | null;
-  lastActiveAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-/**
- * The generated password is written straight to stderr, not through the Nest
- * logger: `server.logLevel=error` would drop a warn, and no later boot
- * generates another one (an active admin then exists), so a filtered line
- * locks the operator out. Development/test runtimes never generate one, and
- * tests that force production stub `process.stderr.write`.
- */
-function announceGeneratedAdminPassword(password: string): void {
-  process.stderr.write([
-    '',
-    '[nyabase] Created the administrator account "admin" with a generated password:',
-    `[nyabase]     ${password}`,
-    '[nyabase] It is shown only this once and never logged again. Sign in and change it now',
-    '[nyabase] (set auth.adminInitPassword / ADMIN_INIT_PASSWORD to choose it yourself).',
-    '',
-    '',
-  ].join('\n'));
 }
 
 @Injectable()
@@ -111,7 +81,15 @@ export class UsersService {
   ) {}
 
   async createUser(
-    dto: { username: string; password: string; displayName: string; role?: Role; note?: string | null },
+    dto: {
+      username: string;
+      password: string;
+      displayName: string;
+      email?: string | null;
+      role?: Role;
+      note?: string | null;
+      tagIds?: string[];
+    },
     options: CreateUserOptions = {},
   ): Promise<IamUser> {
     if (dto.username.length < 2 || dto.username.length > 64
@@ -120,7 +98,8 @@ export class UsersService {
         'Username must contain 2-64 lowercase letters, digits, _ or -',
       );
     }
-    const displayName = this.normalizeDisplayName(dto.displayName);
+    const displayName = normalizeUserDisplayName(dto.displayName);
+    const email = parseOptionalUserEmail(dto.email);
     if (dto.password.length < 8 || dto.password.length > 256) {
       throw new BadRequestException('Password must contain 8-256 characters');
     }
@@ -148,6 +127,9 @@ export class UsersService {
         .executeTakeFirst()) {
         throw new ConflictException('Username already exists');
       }
+      if (email !== null) {
+        await assertUserEmailAvailable(transaction, email);
+      }
       const counts = await transaction.selectFrom('iam.users')
         .select([
           sql<number>`count(*)::integer`.as('total'),
@@ -174,6 +156,7 @@ export class UsersService {
         username: dto.username,
         password_hash: passwordHash,
         display_name: displayName,
+        email,
         status: UserStatus.Active,
         auth_version: 0,
         role: dto.role ?? Role.User,
@@ -184,6 +167,9 @@ export class UsersService {
         updated_at: now,
       }).returningAll().executeTakeFirstOrThrow();
       const user = this.toUser(inserted);
+      if (dto.tagIds && dto.tagIds.length > 0) {
+        await replaceUserTagsInTransaction(transaction, user.id, dto.tagIds);
+      }
       if (options.actorId !== undefined) {
         await this.auditService.append(
           transaction,
@@ -195,7 +181,9 @@ export class UsersService {
             username: user.username,
             displayName: user.displayName,
             role: user.role,
+            emailSet: user.email !== null,
             noteSet: user.note !== null,
+            tagCount: dto.tagIds?.length ?? 0,
           },
         );
       }
@@ -255,19 +243,22 @@ export class UsersService {
    */
   async listDtos(): Promise<UserDto[]> {
     const users = await this.database.selectFrom('iam.users')
-      .select(['id', 'username', 'display_name', 'status', 'role', 'note', 'last_login_at', 'last_active_at', 'created_at'])
+      .select(['id', 'username', 'display_name', 'email', 'status', 'role', 'note', 'last_login_at', 'last_active_at', 'created_at'])
       .where('status', '!=', UserStatus.Deleted)
       .orderBy('username')
       .orderBy('id')
       .execute();
+    const tagsByUser = await loadTagsByUserIds(this.database, users.map((user) => user.id));
     return users.map((user) => ({
       id: user.id,
       username: user.username,
       displayName: user.display_name,
+      email: user.email,
       status: user.status as UserStatus,
       createdAt: user.created_at.toISOString(),
       role: user.role as Role,
       note: user.note,
+      tags: tagsByUser.get(user.id) ?? [],
       lastLoginAt: user.last_login_at?.toISOString() ?? null,
       lastActiveAt: user.last_active_at?.toISOString() ?? null,
     }));
@@ -284,12 +275,21 @@ export class UsersService {
 
   async updateUser(
     id: string,
-    dto: { displayName?: string; password?: string; status?: UserStatus; role?: Role; note?: string | null },
+    dto: {
+      displayName?: string;
+      email?: string | null;
+      password?: string;
+      status?: UserStatus;
+      role?: Role;
+      note?: string | null;
+      tagIds?: string[];
+    },
     actorId?: string,
   ): Promise<IamUser> {
     const displayName = dto.displayName === undefined
       ? undefined
-      : this.normalizeDisplayName(dto.displayName);
+      : normalizeUserDisplayName(dto.displayName);
+    const email = dto.email === undefined ? undefined : parseOptionalUserEmail(dto.email);
     if (dto.password !== undefined && (dto.password.length < 8 || dto.password.length > 256)) {
       throw new BadRequestException('Password must contain 8-256 characters');
     }
@@ -341,6 +341,10 @@ export class UsersService {
           });
         }
       }
+      if (email !== undefined && email !== null && email !== user.email) {
+        await lockIamPolicy(transaction);
+        await assertUserEmailAvailable(transaction, email, id);
+      }
       const securityChanged = passwordHash !== undefined
         || (dto.status !== undefined && dto.status !== user.status);
       // A reset password or a status change ends every browser session.
@@ -352,6 +356,7 @@ export class UsersService {
       }
       const updated = await transaction.updateTable('iam.users').set({
         ...(displayName !== undefined ? { display_name: displayName } : {}),
+        ...(email !== undefined ? { email } : {}),
         ...(passwordHash !== undefined ? {
           password_hash: passwordHash,
           // A reset by someone else is replaced on the next sign-in.
@@ -363,6 +368,9 @@ export class UsersService {
         ...(securityChanged ? { auth_version: user.auth_version + 1 } : {}),
         updated_at: new Date(),
       }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
+      if (dto.tagIds !== undefined) {
+        await replaceUserTagsInTransaction(transaction, id, dto.tagIds);
+      }
       if (dto.status !== undefined && dto.status !== user.status) {
         afterCommit(transaction, () => this.changes.notify());
         statusChanged = true;
@@ -377,8 +385,10 @@ export class UsersService {
           'user',
           {
             displayNameChanged: dto.displayName !== undefined,
+            emailChanged: dto.email !== undefined,
             passwordChanged: dto.password !== undefined,
             noteChanged: dto.note !== undefined,
+            tagsChanged: dto.tagIds !== undefined,
             status: dto.status,
             role: dto.role,
           },
@@ -437,6 +447,7 @@ export class UsersService {
       }
       await transaction.deleteFrom('iam.refresh_tokens').where('user_id', '=', userId).execute();
       await transaction.deleteFrom('iam.ssh_public_keys').where('user_id', '=', userId).execute();
+      await deleteUserOidcDataInTransaction(transaction, userId);
       // Data-disk grants go with their server grants (foreign key cascade).
       await transaction.deleteFrom('iam.server_grants').where('user_id', '=', userId).execute();
       await transaction.deleteFrom('iam.shared_backend_grants').where('user_id', '=', userId).execute();
@@ -473,7 +484,7 @@ export class UsersService {
   ): Promise<IamUser> {
     const displayName = dto.displayName === undefined
       ? undefined
-      : this.normalizeDisplayName(dto.displayName);
+      : normalizeUserDisplayName(dto.displayName);
     let snapshot: IamUser | null = null;
     let passwordHash: string | undefined;
     if (dto.password !== undefined) {
@@ -616,18 +627,23 @@ export class UsersService {
     });
   }
 
-  /** `administrative` only for user-admin views: the note, last login and last activity are the administrators', not the user's. */
+  /** `administrative` only for user-admin views: the note, tags, last login and last activity are the administrators', not the user's. */
   async toDto(user: IamUser, options: { administrative?: boolean } = {}): Promise<UserDto> {
+    const tags = options.administrative
+      ? (await loadTagsByUserIds(this.database, [user.id])).get(user.id) ?? []
+      : undefined;
     return {
       id: user.id,
       username: user.username,
       displayName: user.displayName,
+      email: user.email,
       status: user.status,
       createdAt: user.createdAt.toISOString(),
       role: user.role,
       ...(options.administrative
         ? {
           note: user.note,
+          tags,
           lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
           lastActiveAt: user.lastActiveAt?.toISOString() ?? null,
         }
@@ -665,48 +681,8 @@ export class UsersService {
     }
   }
 
-  private normalizeDisplayName(value: string): string {
-    const normalized = value.trim();
-    if (normalized.length === 0 || normalized.length > 128) {
-      throw new BadRequestException(
-        'Display name must contain 1-128 non-whitespace characters',
-      );
-    }
-    return normalized;
-  }
-
-  private toUser(row: {
-    id: string;
-    numeric_id: number;
-    username: string;
-    password_hash: string;
-    display_name: string;
-    status: string;
-    auth_version: number;
-    role: string;
-    note: string | null;
-    must_change_password: boolean;
-    last_login_at: Date | null;
-    last_active_at: Date | null;
-    created_at: Date;
-    updated_at: Date;
-  }): IamUser {
-    return {
-      id: row.id,
-      numericId: row.numeric_id,
-      username: row.username,
-      passwordHash: row.password_hash,
-      displayName: row.display_name,
-      status: row.status as UserStatus,
-      authVersion: row.auth_version,
-      role: row.role as Role,
-      note: row.note,
-      mustChangePassword: row.must_change_password,
-      lastLoginAt: row.last_login_at,
-      lastActiveAt: row.last_active_at,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
+  private toUser(row: Parameters<typeof mapUserRow>[0]): IamUser {
+    return mapUserRow(row);
   }
 
   private isUniqueViolation(error: unknown): boolean {

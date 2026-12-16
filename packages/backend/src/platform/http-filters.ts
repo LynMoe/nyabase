@@ -129,9 +129,16 @@ function isApiPath(path: string): boolean {
   return lower === '/api' || lower.startsWith('/api/');
 }
 
+/** Root-level OIDC backend routes that must bypass the SPA fallback. */
+function isRootBackendPath(path: string, method: string): boolean {
+  const lower = path.toLowerCase();
+  if (lower === '/.well-known' || lower.startsWith('/.well-known/')) return true;
+  return method === 'POST' && lower === '/oidc/authorize';
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function answerNotFound(path: string, method: string, response: any, indexPath: string, message: string): void {
-  if (isApiPath(path)) {
+  if (isApiPath(path) || isRootBackendPath(path, method)) {
     response.status(404).json({
       statusCode: 404,
       message,
@@ -158,7 +165,7 @@ export function serveBundledFrontend(app: NestExpressApplication, publicDir: str
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   app.use((request: any, response: any, next: () => void) => {
     const path = String(request.originalUrl ?? request.url).split('?')[0]!;
-    if (isApiPath(path)) {
+    if (isApiPath(path) || isRootBackendPath(path, String(request.method ?? 'GET'))) {
       next();
       return;
     }

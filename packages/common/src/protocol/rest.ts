@@ -26,6 +26,7 @@ import type {
 import type { GpuContainerState, GpuHealthDto } from '../gpu/dto.js';
 import type { ConfigSourceName, ConfigValueKind } from '../config/definition.js';
 import type { SshProxyLineDto } from './ssh-proxy.js';
+import type { UserTagSummaryDto } from './oidc.js';
 
 export type {
   AddSshKeyRequest,
@@ -97,11 +98,14 @@ export interface UserDto {
   id: string;
   username: string;
   displayName: string;
+  email: string | null;
   status: UserStatus;
   createdAt: string;
   role: Role;
   /** The administrators' note on the user; only in user-admin views, never in your own session. */
   note?: string | null;
+  /** Tags assigned to the user; only in user-admin views. */
+  tags?: UserTagSummaryDto[];
   /** The last password login, null when none is known; only in user-admin views. */
   lastLoginAt?: string | null;
   /**

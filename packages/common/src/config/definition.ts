@@ -5,6 +5,7 @@ import {
   SSH_PROXY_SNAPSHOT_STALE_MIN_MS,
 } from '../constants.js';
 import { imageSourceServerProblem } from '../protocol/agent.js';
+import { oidcIssuerProblem } from '../protocol/oidc.js';
 
 export const DEFAULT_NYABASE_CONFIG_FILE = '/etc/nyabase/config.yaml';
 
@@ -724,6 +725,51 @@ export const controlPlaneConfigDefinitions = [
     public: false,
     label: 'SSH connection history retention days',
     description: 'Days SSH proxy connections, channels and refused connections are kept in detail. Older detail is folded into per-day usage, which is kept.',
+  }),
+  field({
+    key: 'oidc.issuer',
+    yamlPath: 'oidc.issuer',
+    env: 'OIDC_ISSUER',
+    defaultValue: '',
+    schema: optionalString.max(256).superRefine((value, context) => {
+      const problem = oidcIssuerProblem(value);
+      if (problem) context.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    }),
+    valueKind: 'string',
+    secret: false,
+    editable: true,
+    restartRequired: false,
+    public: false,
+    label: 'OIDC issuer URL',
+    description: 'Public canonical origin of this Nyabase panel when acting as an OpenID Connect identity provider (e.g. https://panel.example.org, no path or trailing slash). Empty leaves OIDC IdP disabled.',
+  }),
+  field({
+    key: 'oidc.accessTokenTtlSeconds',
+    yamlPath: 'oidc.accessTokenTtlSeconds',
+    env: 'OIDC_ACCESS_TOKEN_TTL_SECONDS',
+    defaultValue: 3_600,
+    schema: positiveInt.min(60).max(86_400),
+    valueKind: 'number',
+    secret: false,
+    editable: true,
+    restartRequired: false,
+    public: false,
+    label: 'OIDC access & ID token lifetime (seconds)',
+    description: 'Lifetime in seconds for OIDC access tokens and ID tokens issued to connected applications (60-86400).',
+  }),
+  field({
+    key: 'oidc.refreshTokenTtlDays',
+    yamlPath: 'oidc.refreshTokenTtlDays',
+    env: 'OIDC_REFRESH_TOKEN_TTL_DAYS',
+    defaultValue: 30,
+    schema: positiveDays.max(365),
+    valueKind: 'number',
+    secret: false,
+    editable: true,
+    restartRequired: false,
+    public: false,
+    label: 'OIDC refresh token lifetime (days)',
+    description: 'Lifetime in days for OIDC refresh tokens issued when offline_access is granted (1-365).',
   }),
 ] as const satisfies readonly ConfigFieldDefinition[];
 

@@ -25,6 +25,7 @@ export const ACCESS = {
   adminUsage: Role.UserAdmin,
   users: Role.UserAdmin,
   grantBundles: Role.UserAdmin,
+  oidcClients: Role.Admin,
   audit: Role.UserAdmin,
   systemSettings: Role.Admin,
   /** 巡查 (container inspector): the read pages; verdicts and sensors need `inspectionManage`. */

@@ -8,6 +8,7 @@ export interface AuthUser {
   username: string;
   passwordHash: string;
   displayName: string;
+  email: string | null;
   status: UserStatus;
   authVersion: number;
   role: Role;

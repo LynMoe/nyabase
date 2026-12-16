@@ -24,6 +24,7 @@ function user(id: string, role: Role, status = UserStatus.Active): AuthUser {
     username: id,
     passwordHash: '',
     displayName: id,
+    email: null,
     status,
     authVersion: 4,
     role,

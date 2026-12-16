@@ -73,8 +73,16 @@ export class UsersController {
     if (dto.role !== undefined && !hasRole(actor, Role.Admin)) throw new ForbiddenException();
     const administrative = hasRole(actor, Role.UserAdmin);
     if (this.isSelfService(actor, id, dto)) {
-      if (dto.status !== undefined || dto.role !== undefined || dto.note !== undefined) {
-        throw new BadRequestException('status, role and note cannot be changed through the self-service route');
+      if (
+        dto.status !== undefined
+        || dto.role !== undefined
+        || dto.note !== undefined
+        || dto.email !== undefined
+        || dto.tagIds !== undefined
+      ) {
+        throw new BadRequestException(
+          'status, role, note, email and tagIds cannot be changed through the self-service route',
+        );
       }
       const user = await this.usersService.updateSelf(id, dto, dto.currentPassword);
       return this.usersService.toDto(user, { administrative });
@@ -152,11 +160,21 @@ export class UsersController {
   private isSelfService(
     actor: Actor,
     id: string,
-    dto: { status?: unknown; role?: unknown; note?: unknown; password?: unknown; currentPassword?: unknown },
+    dto: {
+      status?: unknown;
+      role?: unknown;
+      note?: unknown;
+      email?: unknown;
+      tagIds?: unknown;
+      password?: unknown;
+      currentPassword?: unknown;
+    },
   ): boolean {
     if (actor.userId !== id) return false;
     const administratorShaped = dto.role !== undefined
       || dto.note !== undefined
+      || dto.email !== undefined
+      || dto.tagIds !== undefined
       || (dto.currentPassword === undefined
         && (dto.status !== undefined || dto.password !== undefined));
     return !(administratorShaped && hasRole(actor, Role.Admin));

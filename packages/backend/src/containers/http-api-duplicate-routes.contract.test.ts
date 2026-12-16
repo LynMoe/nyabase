@@ -49,8 +49,10 @@ describe('HTTP API route uniqueness', () => {
       'inspection',
       'ip-pools',
       'metrics',
+      'oidc-clients',
       'ssh-proxy',
       'system-settings',
+      'user-tags',
     ]);
   });
 });

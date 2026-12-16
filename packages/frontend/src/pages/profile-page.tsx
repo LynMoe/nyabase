@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, UserCircle } from 'lucide-react';
-import { type SshPublicKeyDto, zAddSshKeyRequest } from '@nyabase/common';
+import { AppWindow, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, UserCircle } from 'lucide-react';
+import { type SshPublicKeyDto, type UserOidcGrantDto, zAddSshKeyRequest } from '@nyabase/common';
 import { ChangePasswordDialog } from '../components/account/change-password-dialog.js';
 import { SshSessionList } from '../components/ssh-sessions/ssh-session-list.js';
 import { api } from '../lib/api.js';
 import { ApiError } from '../lib/api-error.js';
 import { queryKeys } from '../lib/query-keys.js';
 import { useAuthStore } from '../store/auth.js';
+import { Badge } from '../components/ui/badge.js';
 import { Button } from '../components/ui/button.js';
 import {
   Dialog,
@@ -40,14 +41,19 @@ export default function ProfilePage() {
             <UserCircle className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground truncate">{user.displayName}</p>
-              <p className="text-xs text-muted-foreground font-mono truncate">@{user.username}</p>
+              <p className="text-xs text-muted-foreground font-mono truncate">
+                @{user.username}{user.email ? ` · ${user.email}` : ''}
+              </p>
             </div>
           </div>
         }
       />
 
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]">
-        <PasswordPanel userId={user.id} />
+        <div className="space-y-4">
+          <PasswordPanel userId={user.id} />
+          <OidcGrantsPanel />
+        </div>
         <SshKeysPanel userId={user.id} />
       </div>
 
@@ -82,6 +88,70 @@ function PasswordPanel({ userId }: { userId: string }) {
           onOpenChange={(next) => { if (!next) setOpen(false); }}
         />
       ) : null}
+    </section>
+  );
+}
+
+function OidcGrantsPanel() {
+  const qc = useQueryClient();
+  const [revokeTarget, setRevokeTarget] = useState<UserOidcGrantDto | null>(null);
+  const grantsQuery = useQuery({
+    queryKey: queryKeys.oidc.myGrants,
+    queryFn: () => api.get<UserOidcGrantDto[]>('/oidc/grants'),
+  });
+  const revoke = useMutation({
+    mutationFn: (clientId: string) => api.delete(`/oidc/grants/${clientId}`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.oidc.myGrants });
+      toast({ title: '已撤销应用授权' });
+      setRevokeTarget(null);
+    },
+    onError: (e) => toast({ title: '撤销失败', description: e.message, variant: 'destructive' }),
+  });
+  const grants = grantsQuery.data ?? [];
+  if (!grantsQuery.isLoading && grants.length === 0) return null;
+
+  return (
+    <section className="rounded-lg border border-border bg-card p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <AppWindow className="h-4 w-4 text-primary shrink-0" />
+        <h2 className="text-base font-semibold text-foreground">已授权的 OIDC 应用</h2>
+      </div>
+      <div className="rounded-lg border border-border bg-background divide-y divide-border overflow-hidden">
+        {grantsQuery.isLoading ? (
+          <div className="px-4 py-6 text-center text-sm text-muted-foreground">正在加载...</div>
+        ) : grants.map((grant) => (
+          <div key={grant.clientId} className="flex items-start justify-between gap-3 px-3 py-3">
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium text-foreground truncate">{grant.clientName}</p>
+              <div className="flex flex-wrap gap-1">
+                {grant.scopes.map((scope) => (
+                  <Badge key={scope} variant="outline" className="text-xs font-normal">{scope}</Badge>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">授权于 {formatCreatedAt(grant.updatedAt)}</p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground hover:text-destructive shrink-0"
+              onClick={() => setRevokeTarget(grant)}
+            >
+              撤销
+            </Button>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        title="撤销应用授权？"
+        description={revokeTarget ? `将撤销「${revokeTarget.clientName}」的授权并使其现有令牌失效。` : null}
+        confirmLabel="撤销"
+        pendingLabel="撤销中..."
+        pending={revoke.isPending}
+        onConfirm={() => { if (revokeTarget) revoke.mutate(revokeTarget.clientId); }}
+        onOpenChange={(open) => { if (!open) setRevokeTarget(null); }}
+      />
     </section>
   );
 }

@@ -125,6 +125,7 @@ export function UsersTable({
       <TableHeader>
         <TableRow>
           <TableHead className="py-2">用户</TableHead>
+          <TableHead className="py-2">标签</TableHead>
           <TableHead className="py-2">角色</TableHead>
           <TableHead className="py-2">状态</TableHead>
           <TableHead className="py-2">授权服务器</TableHead>
@@ -135,7 +136,7 @@ export function UsersTable({
       <TableBody>
         {users.length === 0 ? (
           <TableRow>
-            <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+            <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
               没有符合条件的用户
             </TableCell>
           </TableRow>
@@ -159,6 +160,18 @@ export function UsersTable({
               >
                 {user.displayName.trim() || user.username}
               </Link>
+              {user.email ? (
+                <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+              ) : null}
+            </TableCell>
+            <TableCell className="whitespace-normal py-2">
+              <div className="flex max-w-[14rem] flex-wrap gap-1">
+                {(user.tags ?? []).map((tag) => (
+                  <Badge key={tag.id} variant="secondary" className="px-1.5 py-0 text-xs font-normal">
+                    {tag.name}
+                  </Badge>
+                ))}
+              </div>
             </TableCell>
             <TableCell className="py-2">{roleLabel(user.role)}</TableCell>
             <TableCell className="py-2">

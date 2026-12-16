@@ -8,9 +8,13 @@ import { declaredRoutes } from './http-api-routes.test-helper.js';
  * by the browser session's token, which belongs to the administrator.
  */
 const REFUSED_ROUTES = [
+  'DELETE oidc/grants/:param',
   'DELETE users/:param/ssh-keys/:param',
+  'GET oidc/grants',
   'PATCH users/:param',
   'POST containers/:param/exec-sessions',
+  'POST oidc/authorize/decision',
+  'POST oidc/authorize/prepare',
   'POST users/:param/ssh-keys',
 ];
 

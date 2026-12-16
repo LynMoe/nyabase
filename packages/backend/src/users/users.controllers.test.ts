@@ -24,7 +24,13 @@ describe('user update controller boundaries', () => {
 
     await expect(controller.updateUser('user-a', {
       status: UserStatus.Disabled,
-    }, testActor('user-a'))).rejects.toThrow('status, role and note cannot be changed through the self-service route');
+    }, testActor('user-a'))).rejects.toThrow('status, role, note, email and tagIds cannot be changed through the self-service route');
+    await expect(controller.updateUser('user-a', {
+      email: 'alice@example.com',
+    }, testActor('user-a'))).rejects.toThrow('cannot be changed through the self-service route');
+    await expect(controller.updateUser('user-a', {
+      tagIds: [],
+    }, testActor('user-a'))).rejects.toThrow('cannot be changed through the self-service route');
     expect(updateSelf).not.toHaveBeenCalled();
   });
 

@@ -15,6 +15,8 @@ export class AuditSnapshotResolver {
     try {
       switch (normalizeResourceType(rawType)) {
         case 'user': return this.user(executor, id);
+        case 'user_tag': return this.userTag(executor, id);
+        case 'oidc_client': return this.oidcClient(executor, id);
         case 'grant_bundle': return this.grantBundle(executor, id);
         case 'server': return this.server(executor, id);
         case 'image': return this.image(executor, id);
@@ -39,6 +41,25 @@ export class AuditSnapshotResolver {
       displayName: row.display_name,
       status: row.status,
       numericId: row.numeric_id,
+    }) : null;
+  }
+
+  private async userTag(executor: AuditExecutor, id: string) {
+    const row = await executor.selectFrom('iam.user_tags')
+      .select(['name'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row ? snapshot(id, 'user_tag', row.name, {}) : null;
+  }
+
+  private async oidcClient(executor: AuditExecutor, id: string) {
+    const row = await executor.selectFrom('iam.oidc_clients')
+      .select(['name', 'client_id', 'client_type'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row ? snapshot(id, 'oidc_client', row.name, {
+      clientId: row.client_id,
+      clientType: row.client_type,
     }) : null;
   }
 
@@ -136,6 +157,8 @@ export function normalizeResourceType(type: string | null | undefined): string |
   if (!type) return null;
   const normalized = type.trim().toLowerCase();
   if (normalized === 'users' || normalized === 'account') return 'user';
+  if (normalized === 'user-tags' || normalized === 'user_tags') return 'user_tag';
+  if (normalized === 'oidc-clients' || normalized === 'oidc_clients') return 'oidc_client';
   if (normalized === 'grant-bundles') return 'grant_bundle';
   if (normalized === 'servers') return 'server';
   if (normalized === 'images') return 'image';

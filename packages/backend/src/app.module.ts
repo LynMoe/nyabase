@@ -15,6 +15,7 @@ import { ImagesModule } from './images/images.module.js';
 import { InspectionModule } from './inspection/inspection.module.js';
 import { IpPoolsModule } from './ip-pools/ip-pools.module.js';
 import { MetricsModule } from './metrics/metrics.module.js';
+import { OidcModule } from './oidc/oidc.module.js';
 import { PlatformModule } from './platform/platform.module.js';
 import { ReconcileModule } from './reconcile/reconcile.module.js';
 import { ServersModule } from './servers/servers.module.js';
@@ -43,6 +44,7 @@ import { VolumesModule } from './volumes/volumes.module.js';
     ImagesModule,
     InspectionModule,
     IpPoolsModule,
+    OidcModule,
     ServersModule,
     SharedBackendsModule,
     SshModule,

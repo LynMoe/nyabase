@@ -67,6 +67,14 @@ export const queryKeys = {
     admin: ['users', 'admin'] as const,
     detail: (userId: string) => ['users', 'admin', userId] as const,
   },
+  userTags: ['user-tags'] as const,
+  oidc: {
+    status: ['oidc', 'admin', 'status'] as const,
+    clients: ['oidc', 'admin', 'clients'] as const,
+    detail: (id: string) => ['oidc', 'admin', 'client', id] as const,
+    effectiveUsers: (id: string) => ['oidc', 'admin', 'client', id, 'effective-users'] as const,
+    myGrants: ['oidc', 'my-grants'] as const,
+  },
   grantBundles: {
     all: ['grant-bundles'] as const,
     list: ['grant-bundles', 'list'] as const,

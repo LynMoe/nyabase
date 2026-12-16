@@ -8,6 +8,7 @@ import type { HttpProxyDatabase } from './http-proxy-database.types.js';
 import type { SystemSettingsDatabase } from './system-settings-database.types.js';
 import type { SshProxyHistoryDatabase } from './ssh-proxy-history-database.types.js';
 import type { ContainerScriptsDatabase } from './container-scripts-database.types.js';
+import type { OidcDatabase } from './oidc-database.types.js';
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 export type GeneratedTimestamp = ColumnType<
@@ -31,6 +32,7 @@ export interface IamUserTable {
   username: string;
   password_hash: string;
   display_name: string;
+  email: string | null;
   status: string;
   auth_version: number;
   role: Generated<string>;
@@ -105,7 +107,8 @@ export interface NyabaseDatabase
     ContainerScriptsDatabase,
     HttpProxyDatabase,
     SshProxyHistoryDatabase,
-    SystemSettingsDatabase {
+    SystemSettingsDatabase,
+    OidcDatabase {
   'system.schema_migrations': SchemaMigrationTable;
   'iam.users': IamUserTable;
   'iam.refresh_tokens': IamRefreshTokenTable;

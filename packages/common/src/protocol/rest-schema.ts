@@ -34,6 +34,7 @@ import {
 } from '../utils.js';
 import { normalizeOpenSshPublicKey } from './ssh-public-key.js';
 import { CONTAINER_NAME_MAX_LENGTH, CONTAINER_NAME_RE, serverNameProblem } from '../display-name.js';
+import { zOptionalUserEmail, zUserTagIds } from './oidc.js';
 
 /** bash as a login shell (it reads ~/.bashrc and the image's prompt); sh where there is no bash. */
 const CONSOLE_DEFAULT_COMMAND = ['/bin/sh', '-c', 'command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l'];
@@ -214,23 +215,23 @@ export const zCreateUserRequest = z.object({
   username: z.string().min(2).max(64).regex(USERNAME_RE),
   password: z.string().min(8).max(256),
   displayName: z.string().trim().min(1).max(128),
+  email: zOptionalUserEmail,
   role: zRole.optional(),
   note: zOptionalNote(MAX_USER_NOTE_LENGTH),
+  tagIds: zUserTagIds.optional(),
 }).strict();
 
 export const zUpdateUserRequest = z.object({
   displayName: z.string().trim().min(1).max(128).optional(),
+  email: zOptionalUserEmail,
   password: z.string().min(8).max(256).optional(),
   currentPassword: z.string().max(1024).optional(),
   status: z.enum([UserStatus.Active, UserStatus.Disabled]).optional(),
   role: zRole.optional(),
   note: zOptionalNote(MAX_USER_NOTE_LENGTH),
+  tagIds: zUserTagIds.optional(),
 }).strict().refine(
-  (value) => value.displayName !== undefined
-    || value.password !== undefined
-    || value.status !== undefined
-    || value.role !== undefined
-    || value.note !== undefined,
+  (v) => [v.displayName, v.email, v.password, v.status, v.role, v.note, v.tagIds].some((x) => x !== undefined),
   'At least one mutable user field is required',
 );
 

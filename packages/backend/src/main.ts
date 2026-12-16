@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { Logger, type LogLevel } from '@nestjs/common';
+import { Logger, RequestMethod, type LogLevel } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -13,7 +13,7 @@ import {
   serveBundledFrontend,
   ZodExceptionFilter,
 } from './platform/http-filters.js';
-import { securityHeaders, trustProxySetting, warnOnUntrustedForwarding } from './platform/http-security.js';
+import { oidcProtocolCors, securityHeaders, trustProxySetting, warnOnUntrustedForwarding } from './platform/http-security.js';
 import { RuntimeLifecycleService } from './health/runtime-lifecycle.service.js';
 import { ConsoleBridgeGateway } from './containers/console-bridge.gateway.js';
 import { SshProxyGateway } from './ssh/ssh-proxy-gateway.js';
@@ -29,6 +29,7 @@ function logLevelsUpTo(level: LogLevel): LogLevel[] {
 }
 
 const JSON_BODY_LIMIT_BYTES = 256 * 1024;
+const FORM_BODY_LIMIT_BYTES = 64 * 1024;
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -47,11 +48,19 @@ async function bootstrap() {
   // script of up to 64 KiB (CONTAINER_SCRIPT_MAX_SCRIPT_BYTES), which JSON
   // escaping can double. Registered before init, it replaces the default parser.
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT_BYTES });
-  app.setGlobalPrefix('api');
+  app.useBodyParser('urlencoded', { extended: false, limit: FORM_BODY_LIMIT_BYTES });
+  app.setGlobalPrefix('api', {
+    exclude: [
+      '.well-known/openid-configuration',
+      '.well-known/oauth-authorization-server',
+      { path: 'oidc/authorize', method: RequestMethod.POST },
+    ],
+  });
   const trustedProxies = trustProxySetting(config.get<string>('server.trustedProxies'));
   app.set('trust proxy', trustedProxies);
   app.use(warnOnUntrustedForwarding(trustedProxies, (message) => logger.warn(message)));
   app.use(securityHeaders());
+  app.use(oidcProtocolCors());
   app.useGlobalFilters(new ZodExceptionFilter(), new PgTransactionConflictFilter(app.getHttpAdapter()));
   // Request bodies and queries are parsed with zod schemas in the handlers.
   app.useGlobalPipes(new RouteIdPipe());

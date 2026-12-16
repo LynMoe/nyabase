@@ -24,5 +24,6 @@ export * from './protocol/inspection-observation.js';
 export * from './protocol/inspection-sensor.js';
 export * from './protocol/inspection-control.js';
 export * from './protocol/inspection-admin.js';
+export * from './protocol/oidc.js';
 export * from './gpu/index.js';
 export * from './node-metric-catalog.js';

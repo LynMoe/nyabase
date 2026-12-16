@@ -37,7 +37,7 @@ describe('JwtAuthGuard', () => {
 
     expect(authService.validateAccessToken).toHaveBeenCalledWith(token);
     expect(request.user).toEqual({ id: 'user-a', authVersion: 7 });
-    expect(request.authContext).toEqual({ authVersion: 7 });
+    expect(request.authContext).toEqual({ authVersion: 7, sessionId: 'session-a' });
   });
 
   it.each(['Basic abc', 'Bearer', 'Bearer a b', `Token ${'a'.repeat(64)}`])(

@@ -12,6 +12,7 @@ import {
   Globe,
   HardDrive,
   ImageIcon,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
@@ -84,6 +85,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/users', icon: Users, label: '用户', access: ACCESS.users },
       { to: '/grant-bundles', icon: Shield, label: '授权模板', access: ACCESS.grantBundles },
+      { to: '/oidc-clients', icon: KeyRound, label: 'OIDC 应用', access: ACCESS.oidcClients },
       { to: '/audit', icon: ScrollText, label: '审计日志', access: ACCESS.audit },
       { to: '/system-settings', icon: Settings, label: '系统设置', access: ACCESS.systemSettings },
     ],

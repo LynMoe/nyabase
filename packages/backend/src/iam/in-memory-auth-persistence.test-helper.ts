@@ -40,6 +40,7 @@ export class InMemoryAuthPersistenceTestAdapter implements AuthPersistence {
       numericId: 1001,
       passwordHash: 'unused',
       displayName: input.username,
+      email: null,
       status: UserStatus.Active,
       authVersion: 0,
       role: Role.User,

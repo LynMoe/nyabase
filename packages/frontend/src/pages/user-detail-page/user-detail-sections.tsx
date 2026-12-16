@@ -4,6 +4,7 @@ import { MAX_USER_NOTE_LENGTH, Role, type UpdateUserRequest, type UserDto, UserS
 import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CanonicalGrantPanel } from '../../components/grants/canonical-grant-panel.js';
+import { Badge } from '../../components/ui/badge.js';
 import { Button } from '../../components/ui/button.js';
 import { Field, FieldGrid, FormField, SelectField } from '../../components/layout/form-field.js';
 import { SectionCard } from '../../components/layout/section-card.js';
@@ -31,6 +32,7 @@ import { queryKeys } from '../../lib/query-keys.js';
 import { copyOneTimeSecret, generateOneTimePassword } from '../../lib/one-time-secret.js';
 import { toast } from '../../hooks/use-toast.js';
 import { useAuthStore } from '../../store/auth.js';
+import { UserTagSelector, useUserTagsQuery } from '../users-page/user-tags-panel.js';
 
 /** One page: who the user is (with the administrators' note), then their grants. */
 export function UserDetailSections({ user }: { user: UserDto }) {
@@ -61,6 +63,7 @@ function UserIdentityCard({ user }: { user: UserDto }) {
           <FieldGrid>
             <Field label="显示名称" value={user.displayName} />
             <Field label="用户名" value={`@${user.username}`} mono />
+            <Field label="邮箱" value={user.email ?? '—'} />
             <Field
               label="状态"
               value={(
@@ -80,6 +83,18 @@ function UserIdentityCard({ user }: { user: UserDto }) {
               <Field label="最后登录" value={user.lastLoginAt ? relativeTime(user.lastLoginAt) : '—'} />
             ) : null}
           </FieldGrid>
+          {user.tags !== undefined ? (
+            <Field
+              label="标签"
+              value={user.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {user.tags.map((tag) => (
+                    <Badge key={tag.id} variant="secondary" className="font-normal">{tag.name}</Badge>
+                  ))}
+                </div>
+              ) : '—'}
+            />
+          ) : null}
           {user.note !== undefined ? (
             <Field
               label="备注（仅管理员可见）"
@@ -97,10 +112,14 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
   const patchUser = useUserPatch(user.id);
   const roleAvailability = useUserAvailability(user).changeRole;
   const [role, setRole] = useState<Role>(user.role);
+  const [email, setEmail] = useState(user.email ?? '');
   const [note, setNote] = useState(user.note ?? '');
-  // Your own record goes through self-service, which leaves the note alone; only an admin annotates themselves.
+  const initialTagIds = (user.tags ?? []).map((tag) => tag.id);
+  const [tagIds, setTagIds] = useState<string[]>(initialTagIds);
+  // Your own record goes through self-service, which leaves admin fields alone; only an admin edits themselves administratively.
   const viewer = useAuthStore((state) => state.user);
-  const canEditNote = user.id !== viewer?.id || viewer?.role === Role.Admin;
+  const canEditAdminFields = user.id !== viewer?.id || viewer?.role === Role.Admin;
+  const tags = useUserTagsQuery(canEditAdminFields).data ?? [];
   const submit = (next: string) => {
     if (!next) {
       toast({ title: '显示名称不能为空', variant: 'destructive' });
@@ -109,8 +128,13 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
     const body: UpdateUserRequest = {};
     if (next !== user.displayName) body.displayName = next;
     if (role !== user.role) body.role = role;
+    const nextEmail = email.trim().toLowerCase() || null;
+    if (canEditAdminFields && nextEmail !== (user.email ?? null)) body.email = nextEmail;
     const nextNote = note.trim() || null;
-    if (canEditNote && nextNote !== (user.note ?? null)) body.note = nextNote;
+    if (canEditAdminFields && nextNote !== (user.note ?? null)) body.note = nextNote;
+    const prevSet = new Set(initialTagIds);
+    const tagsChanged = tagIds.length !== prevSet.size || tagIds.some((id) => !prevSet.has(id));
+    if (canEditAdminFields && tagsChanged) body.tagIds = tagIds;
     if (Object.keys(body).length === 0) {
       toast({ title: '没有需要保存的更改' });
       return;
@@ -133,6 +157,17 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
             onChange={(event) => setValue(event.target.value)}
           />
         </FormField>
+        {canEditAdminFields ? (
+          <FormField id="user-email" label="邮箱" hint="用于 OIDC 身份声明，留空清除">
+            <Input
+              id="user-email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="user@example.com"
+            />
+          </FormField>
+        ) : null}
         <SelectField
           id="user-role"
           label="角色"
@@ -142,7 +177,12 @@ export function UserIdentityDialog({ user, onClose }: { user: UserDto; onClose: 
           disabled={!roleAvailability.allowed}
           hint={roleAvailability.reason ?? undefined}
         />
-        {canEditNote ? (
+        {canEditAdminFields ? (
+          <FormField id="user-tags" label="标签">
+            <UserTagSelector tags={tags} selectedIds={tagIds} onChange={setTagIds} />
+          </FormField>
+        ) : null}
+        {canEditAdminFields ? (
           <FormField
             id="user-note"
             label="备注"
@@ -259,9 +299,17 @@ export function useUserPatch(id: string) {
     mutationFn: (body: UpdateUserRequest) => api.patch<UserDto>(`/users/${id}`, body),
     onSuccess: (_user, body) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.users.admin });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.userTags });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.oidc.clients });
       if (body.status === UserStatus.Disabled) toast({ title: '用户已停用' });
       else if (body.status === UserStatus.Active) toast({ title: '用户已启用' });
-      else if (body.displayName || body.role || body.note !== undefined) toast({ title: '用户已更新' });
+      else if (
+        body.displayName
+        || body.role
+        || body.note !== undefined
+        || body.email !== undefined
+        || body.tagIds !== undefined
+      ) toast({ title: '用户已更新' });
     },
     onError: (error) => toast({ title: '更新用户失败', description: errorMessage(error), variant: 'destructive' }),
   });

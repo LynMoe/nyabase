@@ -261,6 +261,8 @@ function refsFromPayload(
     ['poolId', 'storage_pool'],
     ['sharedBackendId', 'shared_backend'],
     ['volumeId', 'volume'],
+    ['tagId', 'user_tag'],
+    ['oidcClientId', 'oidc_client'],
   ];
   for (const [key, type] of mappings) {
     const id = stringValue(payload[key]);

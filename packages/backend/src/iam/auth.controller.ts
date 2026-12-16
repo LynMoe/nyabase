@@ -119,13 +119,14 @@ export class AuthController {
   private async userToDto(
     user: Pick<
       UserRecord,
-      'id' | 'username' | 'displayName' | 'status' | 'createdAt' | 'role' | 'mustChangePassword'
+      'id' | 'username' | 'displayName' | 'email' | 'status' | 'createdAt' | 'role' | 'mustChangePassword'
     >,
   ): Promise<UserDto> {
     return {
       id: user.id,
       username: user.username,
       displayName: user.displayName,
+      email: user.email,
       status: user.status,
       createdAt: user.createdAt.toISOString(),
       role: user.role,

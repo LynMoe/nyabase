@@ -35,7 +35,7 @@ export class JwtAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const token = bearerToken(request.headers?.authorization);
     if (!token) throw new UnauthorizedException();
-    const { user: caller } = await this.authService.validateAccessToken(token);
+    const { user: caller, sessionId } = await this.authService.validateAccessToken(token);
     const target = await resolveImpersonation(
       request.headers,
       caller,
@@ -48,6 +48,7 @@ export class JwtAuthGuard implements CanActivate {
     request.user = user;
     request.authContext = {
       authVersion: user.authVersion,
+      sessionId,
       ...(target ? { impersonatorId: caller.id } : {}),
     };
     return true;
@@ -63,6 +64,7 @@ function bearerToken(header: unknown): string | null {
 
 export interface RequestAuthContext {
   authVersion: number;
+  sessionId?: string;
   impersonatorId?: string;
 }
 

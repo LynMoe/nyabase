@@ -147,6 +147,20 @@ export function roleAtLeast(role: Role, minimum: Role): boolean {
   return ROLE_RANK[role] >= ROLE_RANK[minimum];
 }
 
+export enum OidcClientType {
+  Confidential = 'confidential',
+  Public = 'public',
+}
+
+export enum OidcScope {
+  OpenId = 'openid',
+  Profile = 'profile',
+  Email = 'email',
+  Roles = 'roles',
+  Groups = 'groups',
+  OfflineAccess = 'offline_access',
+}
+
 export enum FailureCode {
   RevisionConflict = 'REVISION_CONFLICT',
   /** A concurrent write kept the request's transaction from committing; retry it. */
@@ -223,6 +237,20 @@ export enum FailureCode {
   InstanceBusy = 'INSTANCE_BUSY',
   /** The container is shared with `MAX_CONTAINER_SHARES` people already. */
   ContainerShareLimit = 'CONTAINER_SHARE_LIMIT',
+  /** Another active/disabled user already uses this email address. */
+  UserEmailConflict = 'USER_EMAIL_CONFLICT',
+  /** Another user tag already has this name. */
+  UserTagConflict = 'USER_TAG_CONFLICT',
+  /** The user tag is still referenced by at least one OIDC client authorization. */
+  UserTagInUse = 'USER_TAG_IN_USE',
+  /** The platform has reached its maximum number of user tags. */
+  UserTagLimitReached = 'USER_TAG_LIMIT_REACHED',
+  /** OIDC IdP is disabled because `oidc.issuer` is not configured. */
+  OidcNotConfigured = 'OIDC_NOT_CONFIGURED',
+  /** Another OIDC client already has this name or clientId. */
+  OidcClientConflict = 'OIDC_CLIENT_CONFLICT',
+  /** The platform has reached its maximum number of OIDC clients. */
+  OidcClientLimitReached = 'OIDC_CLIENT_LIMIT_REACHED',
   PreflightCleanupFailed = 'PREFLIGHT_CLEANUP_FAILED',
   PreflightFailed = 'PREFLIGHT_FAILED',
   PermissionDenied = 'PERMISSION_DENIED',
@@ -316,6 +344,18 @@ export enum AuditAction {
   UpdateUser = 'user.update',
   ChangeUserRole = 'user.role_changed',
   DeleteUser = 'user.delete',
+  CreateUserTag = 'user_tag.create',
+  UpdateUserTag = 'user_tag.update',
+  DeleteUserTag = 'user_tag.delete',
+  CreateOidcClient = 'oidc_client.create',
+  UpdateOidcClient = 'oidc_client.update',
+  DeleteOidcClient = 'oidc_client.delete',
+  RotateOidcClientSecret = 'oidc_client.secret.rotate',
+  RotateOidcSigningKey = 'oidc.signing_key.rotate',
+  OidcAuthorizeApprove = 'oidc.authorize.approve',
+  OidcAuthorizeDeny = 'oidc.authorize.deny',
+  OidcTokenReplay = 'oidc.token.replay',
+  RevokeOidcConsent = 'oidc.consent.revoke',
   AddUserSshPublicKey = 'user.ssh_public_key.add',
   DeleteUserSshPublicKey = 'user.ssh_public_key.delete',
   UserLogin = 'user.login',

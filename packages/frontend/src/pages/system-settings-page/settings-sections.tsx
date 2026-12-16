@@ -198,6 +198,7 @@ const GROUP_LABELS: Record<string, string> = {
   containers: '容器统一限制',
   containerScripts: '容器脚本',
   inspector: '容器巡查',
+  oidc: 'OIDC 身份提供者',
 };
 
 const FIELD_LABELS: Record<string, { label: string; description?: string }> = {
@@ -316,6 +317,18 @@ const FIELD_LABELS: Record<string, { label: string; description?: string }> = {
   },
   'ssh.proxyHistoryRetentionDays': {
     label: 'SSH 连接历史保留天数',
+  },
+  'oidc.issuer': {
+    label: 'OIDC Issuer 地址',
+    description: '面板对外公开的根 Origin（如 https://panel.example.org，无路径和尾斜杠）；为空时关闭 OIDC IdP',
+  },
+  'oidc.accessTokenTtlSeconds': {
+    label: 'OIDC 令牌有效期（秒）',
+    description: 'Access Token 与 ID Token 的有效期（60–86400 秒）',
+  },
+  'oidc.refreshTokenTtlDays': {
+    label: 'OIDC 刷新令牌有效期（天）',
+    description: '授予 offline_access 时签发的 Refresh Token 有效期（1–365 天）',
   },
 };
 

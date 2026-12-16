@@ -30,6 +30,7 @@ const SESSION_USER_COLUMNS = [
   'user.username',
   'user.password_hash',
   'user.display_name',
+  'user.email',
   'user.status',
   'user.auth_version',
   'user.role',
@@ -44,6 +45,7 @@ interface UserRow {
   username: string;
   password_hash: string;
   display_name: string;
+  email: string | null;
   status: string;
   auth_version: number;
   role: string;
@@ -487,6 +489,7 @@ export class IamAuthRepository implements AuthPersistence {
       username: row.username,
       passwordHash: row.password_hash,
       displayName: row.display_name,
+      email: row.email,
       status: row.status as UserStatus,
       authVersion: row.auth_version,
       role: row.role as Role,

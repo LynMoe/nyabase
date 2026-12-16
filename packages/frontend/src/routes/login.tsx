@@ -13,7 +13,8 @@ import { FormField } from '../components/layout/form-field.js';
 import { usePublicSettings } from '../hooks/use-public-settings.js';
 import { useDocumentTitle } from '../hooks/use-document-title.js';
 
-function loginReasonBanner(reason: string | undefined): string | null {
+function loginReasonBanner(reason: string | undefined, reauth: boolean): string | null {
+  if (reauth) return '应用要求重新验证身份，请再次输入密码。';
   switch (reason) {
     case 'password-changed':
       return '密码已变更，请重新登录。';
@@ -33,15 +34,15 @@ function LoginPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const { user, status } = useAuthStore();
-  const { redirect, reason } = Route.useSearch();
+  const { redirect, reason, reauth } = Route.useSearch();
   const safeRedirect = sanitizeInternalRedirect(redirect);
   const { settings } = usePublicSettings();
-  const reasonBanner = loginReasonBanner(reason);
+  const reasonBanner = loginReasonBanner(reason, Boolean(reauth));
   useDocumentTitle('登录');
 
   useEffect(() => {
-    if (user && status === 'authenticated') window.location.replace(safeRedirect);
-  }, [user, status, safeRedirect]);
+    if (user && status === 'authenticated' && !reauth) window.location.replace(safeRedirect);
+  }, [user, status, reauth, safeRedirect]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +135,9 @@ export const Route = createFileRoute('/login')({
       || search.reason === 'account-changed'
       || search.reason === 'session-expired'
       ? search.reason
+      : undefined,
+    reauth: search.reauth === true || search.reauth === '1' || search.reauth === 'true'
+      ? true
       : undefined,
   }),
   component: LoginPage,

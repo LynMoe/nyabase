@@ -53,3 +53,52 @@ export function securityHeaders() {
     strictTransportSecurity: false,
   });
 }
+
+const OIDC_DISCOVERY_PATHS = new Set([
+  '/.well-known/openid-configuration',
+  '/.well-known/oauth-authorization-server',
+  '/api/oidc/jwks',
+]);
+
+const OIDC_TOKEN_AND_USERINFO_PATHS = new Set([
+  '/api/oidc/token',
+  '/api/oidc/userinfo',
+  '/api/oidc/revoke',
+]);
+
+/**
+ * Narrow, non-credentialed CORS for public OIDC protocol endpoints so browser
+ * PKCE clients work cross-origin even when `server.corsOrigin` is empty.
+ * Never sets `Access-Control-Allow-Credentials`, and never touches panel APIs.
+ */
+export function oidcProtocolCors() {
+  return (
+    request: { originalUrl?: string; url?: string; method?: string },
+    response: {
+      setHeader(name: string, value: string): void;
+      status(code: number): { end(): void };
+    },
+    next: () => void,
+  ): void => {
+    const path = String(request.originalUrl ?? request.url ?? '').split('?')[0]!.toLowerCase();
+    const isDiscovery = OIDC_DISCOVERY_PATHS.has(path);
+    const isTokenOrInfo = OIDC_TOKEN_AND_USERINFO_PATHS.has(path);
+    if (!isDiscovery && !isTokenOrInfo) {
+      next();
+      return;
+    }
+    response.setHeader('Access-Control-Allow-Origin', '*');
+    response.setHeader(
+      'Access-Control-Allow-Methods',
+      isDiscovery ? 'GET, OPTIONS' : 'GET, POST, OPTIONS',
+    );
+    if (isTokenOrInfo) {
+      response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    }
+    if (request.method === 'OPTIONS') {
+      response.status(204).end();
+      return;
+    }
+    next();
+  };
+}

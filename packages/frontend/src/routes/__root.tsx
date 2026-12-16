@@ -9,9 +9,16 @@ import { SessionCheckScreen } from '../components/layout/session-check-screen.js
 import { sanitizeInternalRedirect, takePendingLoginReason } from '../lib/auth-session.js';
 import { DocumentTitle } from '../hooks/use-document-title.js';
 import { NotFound } from '../components/not-found.js';
+import { ChangePasswordDialog } from '../components/account/change-password-dialog.js';
 
 interface RouterContext {
   queryClient: QueryClient;
+}
+
+function isPromptNoneAuthorize(pathname: string, searchStr: string): boolean {
+  if (pathname !== '/oidc/authorize') return false;
+  const prompt = new URLSearchParams(searchStr).get('prompt') ?? '';
+  return prompt.trim().split(/\s+/).includes('none');
 }
 
 function Root() {
@@ -19,18 +26,21 @@ function Root() {
   const [retrying, setRetrying] = useState(false);
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
   const locationHref = useRouterState({ select: (s) => s.location.href });
+  const isStandaloneAuthRoute = pathname === '/login' || pathname === '/oidc/authorize';
+  const allowAnonymous = pathname === '/login' || isPromptNoneAuthorize(pathname, searchStr);
 
   useEffect(() => {
-    if (status === 'anonymous' && pathname !== '/login') {
+    if (status === 'anonymous' && !allowAnonymous) {
       const reason = takePendingLoginReason();
       void navigate({
         to: '/login',
-        search: { redirect: sanitizeInternalRedirect(locationHref), reason },
+        search: { redirect: sanitizeInternalRedirect(locationHref), reason, reauth: undefined },
         replace: true,
       });
     }
-  }, [status, pathname, locationHref, navigate]);
+  }, [status, allowAnonymous, locationHref, navigate]);
 
   useEffect(() => {
     void bootstrapAuthSession();
@@ -78,12 +88,23 @@ function Root() {
   }
 
   // Prevent flash of dashboard content before redirect
-  if (status === 'anonymous' && pathname !== '/login') return null;
+  if (status === 'anonymous' && !allowAnonymous) return null;
 
   if (status === 'anonymous' || !user) {
     return (
       <ErrorBoundary scope="RouterShell">
         <Outlet />
+      </ErrorBoundary>
+    );
+  }
+
+  if (isStandaloneAuthRoute) {
+    return (
+      <ErrorBoundary scope="RouterShell">
+        <Outlet />
+        {user.mustChangePassword && pathname === '/oidc/authorize' ? (
+          <ChangePasswordDialog userId={user.id} forced />
+        ) : null}
       </ErrorBoundary>
     );
   }

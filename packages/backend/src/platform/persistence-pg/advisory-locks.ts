@@ -12,6 +12,7 @@ const IP_POOL_TOPOLOGY_ADVISORY_KEY = 7;
 const FIREWALL_POLICY_ADVISORY_KEY = 8;
 const SSH_PROXY_LINES_ADVISORY_KEY = 9;
 const CONTAINER_SCRIPTS_ADVISORY_KEY = 10;
+const OIDC_POLICY_ADVISORY_KEY = 11;
 
 /** Transaction-scoped lock serializing server admission and removal. */
 export async function lockServerOnboarding(executor: AdvisoryLockExecutor): Promise<void> {
@@ -70,6 +71,14 @@ export async function lockSshProxyLines(executor: AdvisoryLockExecutor): Promise
   await sql`select pg_advisory_xact_lock(
     ${INFRASTRUCTURE_ADVISORY_NAMESPACE},
     ${SSH_PROXY_LINES_ADVISORY_KEY}
+  )`.execute(executor);
+}
+
+/** Transaction-scoped lock serializing OIDC client limits and signing-key rotations. */
+export async function lockOidcPolicy(executor: AdvisoryLockExecutor): Promise<void> {
+  await sql`select pg_advisory_xact_lock(
+    ${INFRASTRUCTURE_ADVISORY_NAMESPACE},
+    ${OIDC_POLICY_ADVISORY_KEY}
   )`.execute(executor);
 }
 
