@@ -13,7 +13,7 @@ for command_name in docker; do
   }
 done
 
-postgres_image='postgres:18.6-bookworm@sha256:bbf83594798e144bff365a9c191c5d779f181fb3135902064ab8ff11918020fc'
+postgres_image='postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0'
 test_root="$(mktemp -d)"
 test_suffix="$$"
 network_name="nyabase-pg-ops-test-$test_suffix"

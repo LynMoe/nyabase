@@ -13,7 +13,7 @@ x-service-defaults: &service-defaults
 services:
   postgres:
     <<: *service-defaults
-    image: &postgres-image postgres:18.6-bookworm@sha256:bbf83594798e144bff365a9c191c5d779f181fb3135902064ab8ff11918020fc
+    image: &postgres-image postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
     environment:
       # The cluster superuser is for operators only (backups, restores,
       # upgrades). The Backend connects as `nyabase`, a non-superuser that owns
