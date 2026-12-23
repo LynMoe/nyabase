@@ -19,6 +19,7 @@ import {
   renderFirewallRuleset,
 } from './firewall-render.js';
 import { renderIpv6GuardRuleset } from './ipv6-guard.js';
+import { NftRefusedError, SystemNftRunner } from './nft.js';
 
 /*
  * The renderings against the real nft and kernel, each in a throwaway network
@@ -170,6 +171,12 @@ describe.skipIf(!isolatedNftWorks())('firewall rulesets in real nft', () => {
     expect(output).toContain('arp station learned');
     expect(output).toContain('flood target not learned');
   }, 30_000);
+
+  it('checks valid and invalid rulesets via SystemNftRunner without /dev/stdin socketpair errors', async () => {
+    const runner = new SystemNftRunner();
+    await expect(runner.check(renderIpv6GuardRuleset())).resolves.toBeUndefined();
+    await expect(runner.check('table bridge nyabase_bad { not_valid_syntax }\n')).rejects.toThrow(NftRefusedError);
+  });
 });
 
 function pythonWorks(): boolean {

@@ -1,4 +1,7 @@
 import { execFile as execFileCallback, spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
@@ -15,9 +18,9 @@ export interface NftMonitor {
 export class NftRefusedError extends Error {}
 
 export interface NftRunner {
-  /** `nft -f -`: one transaction, applied entirely or not at all. */
+  /** `nft -f <file>`: one transaction, applied entirely or not at all. */
   apply(ruleset: string): Promise<void>;
-  /** `nft -c -f -`: would `apply` accept this? Changes nothing. */
+  /** `nft -c -f <file>`: would `apply` accept this? Changes nothing. */
   check(ruleset: string): Promise<void>;
   /** `nft -t list table bridge <table>` (set elements omitted), undefined when it does not exist (or nft fails). */
   listTable(table: string): Promise<string | undefined>;
@@ -32,11 +35,11 @@ export class SystemNftRunner implements NftRunner {
   private binary: string | undefined;
 
   apply(ruleset: string): Promise<void> {
-    return this.feed(['-f', '-'], ruleset);
+    return this.feed(['-f'], ruleset);
   }
 
   check(ruleset: string): Promise<void> {
-    return this.feed(['-c', '-f', '-'], ruleset);
+    return this.feed(['-c', '-f'], ruleset);
   }
 
   async listTable(table: string): Promise<string | undefined> {
@@ -75,27 +78,35 @@ export class SystemNftRunner implements NftRunner {
 
   private async feed(args: readonly string[], ruleset: string): Promise<void> {
     const binary = await this.resolve();
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(binary, args, { stdio: ['pipe', 'ignore', 'pipe'] });
-      let stderr = '';
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        child.kill('SIGKILL');
-      }, NFT_TIMEOUT_MS);
-      child.stderr.on('data', (chunk: Buffer) => {
-        if (stderr.length < 4096) stderr += chunk.toString('utf8');
+    // Write to a private regular file rather than piping to `nft -f -`: Node's
+    // `stdio: 'pipe'` uses a UNIX socketpair on Linux, which nftables >= 1.0.9
+    // (Ubuntu 24.04) rejects with `Error: Not a regular file: "/dev/stdin"`.
+    const dir = await mkdtemp(join(tmpdir(), 'nyabase-nft-'));
+    const file = join(dir, 'ruleset.nft');
+    try {
+      await writeFile(file, ruleset, { encoding: 'utf8', mode: 0o600 });
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(binary, [...args, file], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGKILL');
+        }, NFT_TIMEOUT_MS);
+        child.stderr.on('data', (chunk: Buffer) => {
+          if (stderr.length < 4096) stderr += chunk.toString('utf8');
+        });
+        child.on('error', reject);
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else if (timedOut) reject(new Error('nft did not finish in time'));
+          else reject(new NftRefusedError(`nft exited with ${code}: ${stderr.trim()}`));
+        });
       });
-      child.on('error', reject);
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve();
-        else if (timedOut) reject(new Error('nft did not finish in time'));
-        else reject(new NftRefusedError(`nft exited with ${code}: ${stderr.trim()}`));
-      });
-      child.stdin.on('error', () => undefined);
-      child.stdin.end(ruleset);
-    });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 
   private async resolve(): Promise<string> {
