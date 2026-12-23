@@ -112,8 +112,9 @@ export class TriageStore {
    * none; an episode ends when no live evaluation flags the binary any more. Call after the host's evaluation is stored.
    */
   async updateFlagEpisodes(flaggedHere: readonly string[], now: Date): Promise<void> {
-    if (flaggedHere.length > 0) {
-      await this.db.updateTable('binaries').set({ flagged_since: now }).where('sha256', 'in', [...flaggedHere]).where('flagged_since', 'is', null).execute();
+    const ordered = [...new Set(flaggedHere)].sort();
+    if (ordered.length > 0) {
+      await this.db.updateTable('binaries').set({ flagged_since: now }).where('sha256', 'in', ordered).where('flagged_since', 'is', null).execute();
     }
     await sql`UPDATE binaries SET flagged_since = NULL WHERE flagged_since IS NOT NULL AND sha256 NOT IN ${liveTriageKeys('flagged')}`.execute(this.db);
   }

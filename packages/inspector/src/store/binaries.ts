@@ -72,9 +72,22 @@ function chunks<T>(list: readonly T[]): T[][] {
   return out;
 }
 
+function sortedUnique(shas: readonly string[]): string[] {
+  return [...new Set(shas)].sort();
+}
+
+function orderSeenBySha<T extends { sha256: string; size: number | null }>(list: readonly T[]): T[] {
+  const bySha = new Map<string, T>();
+  for (const item of list) {
+    const existing = bySha.get(item.sha256);
+    if (!existing || (existing.size === null && item.size !== null)) bySha.set(item.sha256, item);
+  }
+  return [...bySha.values()].sort((a, b) => (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0));
+}
+
 /** Recomputes the cross-host aggregates of `binaries` for these shas from `binary_hosts` (call inside the `recordHost` lock). */
 export async function refreshAggregates(trx: Transaction<Database>, shas: readonly string[]): Promise<void> {
-  for (const part of chunks(shas)) {
+  for (const part of chunks(sortedUnique(shas))) {
     await sql`
       UPDATE binaries b SET process_count = a.p, workload_count = a.w, exe_paths = a.paths
       FROM (
@@ -103,37 +116,44 @@ export class BinaryStore {
 
   /** Replaces what one host runs (from its latest snapshot) and refreshes the cross-host aggregates. Returns the shas that are new. */
   async recordHost(serverId: string, seen: readonly SeenBinary[], now: Date): Promise<string[]> {
+    const ordered = orderSeenBySha(seen);
     return this.db.transaction().execute(async (trx) => {
       await lockBinaryHosts(trx);
       const before = (await trx.selectFrom('binary_hosts').select('sha256').where('server_id', '=', serverId).execute()).map((r) => r.sha256);
       const known = new Set<string>();
-      for (const part of chunks(seen)) {
+      for (const part of chunks(ordered)) {
         const rows = await trx.selectFrom('binaries').select('sha256').where('sha256', 'in', part.map((s) => s.sha256)).execute();
         for (const r of rows) known.add(r.sha256);
         await trx.insertInto('binaries').values(part.map((s) => ({ sha256: s.sha256, first_seen_at: now, last_seen_at: now, size_bytes: s.size })))
           .onConflict((oc) => oc.column('sha256').doUpdateSet((eb) => ({ last_seen_at: eb.ref('excluded.last_seen_at'), size_bytes: eb.fn.coalesce('excluded.size_bytes', 'binaries.size_bytes') }))).execute();
       }
       await trx.deleteFrom('binary_hosts').where('server_id', '=', serverId).execute();
-      for (const part of chunks(seen)) {
+      for (const part of chunks(ordered)) {
         await trx.insertInto('binary_hosts').values(part.map((s) => ({
           sha256: s.sha256, server_id: serverId, process_count: s.processCount, workload_count: s.workloadCount, exe_paths: s.exePaths.slice(0, MAX_EXE_PATHS),
         }))).execute();
       }
-      const touched = [...new Set([...before, ...seen.map((s) => s.sha256)])];
+      const touched = sortedUnique([...before, ...ordered.map((s) => s.sha256)]);
       await refreshAggregates(trx, touched);
-      return seen.map((s) => s.sha256).filter((sha) => !known.has(sha));
+      return ordered.map((s) => s.sha256).filter((sha) => !known.has(sha));
     });
   }
 
   /**
    * Records that these executables are running now (first / last seen, size) without touching `binary_hosts` or the aggregates:
-   * the per-report artifact step needs the rows to exist before the host's next evaluation.
+   * the per-report artifact step needs the rows to exist before the host's next evaluation. Shares the `recordHost` advisory
+   * lock and writes in canonical sha256 order so concurrent reports and evaluations never deadlock on `binaries`.
    */
   async touchSeen(seen: readonly { sha256: string; size: number | null }[], now: Date): Promise<void> {
-    for (const part of chunks(seen)) {
-      await this.db.insertInto('binaries').values(part.map((s) => ({ sha256: s.sha256, first_seen_at: now, last_seen_at: now, size_bytes: s.size })))
-        .onConflict((oc) => oc.column('sha256').doUpdateSet((eb) => ({ last_seen_at: eb.ref('excluded.last_seen_at'), size_bytes: eb.fn.coalesce('excluded.size_bytes', 'binaries.size_bytes') }))).execute();
-    }
+    const ordered = orderSeenBySha(seen);
+    if (ordered.length === 0) return;
+    await this.db.transaction().execute(async (trx) => {
+      await lockBinaryHosts(trx);
+      for (const part of chunks(ordered)) {
+        await trx.insertInto('binaries').values(part.map((s) => ({ sha256: s.sha256, first_seen_at: now, last_seen_at: now, size_bytes: s.size })))
+          .onConflict((oc) => oc.column('sha256').doUpdateSet((eb) => ({ last_seen_at: eb.ref('excluded.last_seen_at'), size_bytes: eb.fn.coalesce('excluded.size_bytes', 'binaries.size_bytes') }))).execute();
+      }
+    });
   }
 
   /** Which of `shas` have analyzed facts (without loading them). */
@@ -254,7 +274,7 @@ export class BinaryStore {
   /** The evaluation saw these as undecided, investigable groups (written at most once an hour per binary, never on every snapshot). */
   async markUndecidedSeen(shas: readonly string[], now: Date): Promise<void> {
     const stale = new Date(now.getTime() - UNDECIDED_SEEN_REFRESH_MS);
-    for (const part of chunks(shas)) {
+    for (const part of chunks(sortedUnique(shas))) {
       await this.db.updateTable('binaries').set({ undecided_seen_at: now }).where('sha256', 'in', part)
         .where((eb) => eb.or([eb('undecided_seen_at', 'is', null), eb('undecided_seen_at', '<', stale)])).execute();
     }

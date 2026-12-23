@@ -143,9 +143,15 @@ describe.skipIf(!TEST_DATABASE_URL)('an unevaluated window is never thrown away'
       await send(sample('2026-12-08T00:00:00Z', false));
       await send(sample('2026-12-08T00:01:00Z', true));
       await send(sample('2026-12-08T00:02:00Z', false));
-      // The window is promoted and its evaluation never completes (evaluated_at stays null).
+      // The window is promoted and its evaluation never completes (evaluated_at stays null),
+      // while the previous evaluation document stays in place so cross-host triage / flag episodes do not flap.
+      const beforePromote = await row();
+      expect(beforePromote.evaluation).not.toBeNull();
       await t.app.sensors.promotePending(SERVER_A);
-      expect((await row()).window_samples).toBe(2);
+      const afterPromote = await row();
+      expect(afterPromote.window_samples).toBe(2);
+      expect(afterPromote.evaluated_at).toBeNull();
+      expect(afterPromote.evaluation).toEqual(beforePromote.evaluation);
       // A report arriving now merges into the pending window; it does not replace the unevaluated one.
       await send(sample('2026-12-08T00:03:00Z', false));
       await send(sample('2026-12-08T00:04:00Z', false));

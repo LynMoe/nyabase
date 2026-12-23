@@ -91,6 +91,18 @@ describe.skipIf(!TEST_DATABASE_URL)('stores', () => {
     expect((await binaries.get(hex(5)))?.process_count).toBeGreaterThan(0);
   }, 60_000);
 
+  it('concurrent recordHost and touchSeen with shuffled overlapping hashes do not deadlock', async () => {
+    const shas = Array.from({ length: 120 }, (_, i) => hex(500 + i));
+    const shuffle = (): string[] => [...shas].sort(() => Math.random() - 0.5);
+    for (let round = 0; round < 6; round += 1) {
+      await Promise.all([
+        ...Array.from({ length: 4 }, () => binaries.recordHost(randomUUID(), seenOf(shuffle()), NOW)),
+        ...Array.from({ length: 6 }, () => binaries.touchSeen(shuffle().map((sha256) => ({ sha256, size: 42 })), NOW)),
+      ]);
+    }
+    expect((await binaries.get(hex(505)))?.size_bytes).toBe(42);
+  }, 60_000);
+
   it('revoking a sensor ends everything its host last said', async () => {
     const server = randomUUID();
     const sensorId = await host(server, [hex(1101), hex(1102)]);

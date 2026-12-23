@@ -46,7 +46,10 @@ async function endSensor(trx: Transaction<Database>, sensorIds: readonly string[
 }
 
 /**
- * The pending window becomes the evaluated one (`snapshot`); its evaluation is stale until the next evaluation stores a new one.
+ * The pending window becomes the evaluated one (`snapshot`); `evaluated_at` is cleared so startup and subsequent
+ * promotions know the new window is not evaluated yet, while `evaluation` keeps the host's last stored evaluation
+ * until the new evaluation replaces it (otherwise another host evaluating during that gap would see an empty
+ * triage list and end active flag episodes).
  *
  * Invariant: a window that was never evaluated (`evaluated_at` null: its evaluation is queued, running, or failed) is never thrown away.
  * A report only ever merges into the pending window; promoting while `snapshot` is still unevaluated folds the stored window and
@@ -57,7 +60,7 @@ async function promote(trx: Transaction<Database>, sensorId: string, pending: In
   const stored = current.evaluated_at === null ? current.snapshot as InspectionSnapshot : null;
   const window = stored && stored.host.bootId === pending.host.bootId ? mergeWindows(stored, pending) : pending;
   await trx.updateTable('host_snapshots').set({
-    taken_at: new Date(window.takenAt), snapshot: json(window), evaluation: null, evaluated_at: null,
+    taken_at: new Date(window.takenAt), snapshot: json(window), evaluated_at: null,
     window_from: new Date(window.window?.from ?? window.takenAt), window_samples: window.window?.samples ?? samples,
     pending_window: null, pending_since: null, pending_samples: 0,
   }).where('sensor_id', '=', sensorId).execute();

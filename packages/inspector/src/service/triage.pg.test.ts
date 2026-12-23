@@ -262,6 +262,17 @@ describe.skipIf(!TEST_DATABASE_URL)('the model is coming: awaiting, confidence, 
     await setEvaluation(t, SERVER_B, []);
     await triage.updateFlagEpisodes([], at(12));
     expect(await episode()).toEqual(at(10));
+    // Promoting SERVER_A's next window (while its new evaluation is pending) must not blank its stored evaluation
+    // or allow SERVER_B's evaluation to end the episode and re-trigger another model investigation.
+    await t.app.db.updateTable('host_snapshots').set({
+      pending_window: json(fixtureSnapshot(Buffer.from('promote-window'), at(12).toISOString())),
+      pending_since: at(12),
+      pending_samples: 1,
+      evaluated_at: at(11),
+    }).where('server_id', '=', SERVER_A).execute();
+    expect(await t.app.sensors.promotePending(SERVER_A)).toBe(true);
+    await triage.updateFlagEpisodes([], at(13));
+    expect(await episode()).toEqual(at(10));
     // A human verdict means a person already looked.
     await t.app.verdicts.add({ sha256: hash, category: 'benign', family: null, by: 'human', producer: 'root', explainsProcess: false, note: '', at: at(13).toISOString() });
     expect(await t.app.investigations.flaggedCandidates([hash], at(14))).toEqual([]);
